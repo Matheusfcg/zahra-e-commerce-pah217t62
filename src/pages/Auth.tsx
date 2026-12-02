@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/use-auth'
-import { supabase } from '@/lib/supabase/client'
+import { pb } from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -109,47 +109,25 @@ export default function Auth() {
         if (error) {
           toast({ title: error.message || 'Erro ao cadastrar', variant: 'destructive' })
         } else {
-          // Trigger welcome email directly in background as well (alongside database trigger)
-          // Robust retry flow to ensure delivery even if first attempt fails or network blips
-          try {
-            supabase.functions
-              .invoke('process-order-notifications', {
-                body: {
-                  event_type: 'welcome_email',
-                  customer_email: email.trim(),
-                  customer_name: fullName.trim() || 'Cliente',
-                },
-              })
-              .then(({ data, error }) => {
-                if (error || (data && data.success === false)) {
-                  console.warn(
-                    'Tentativa 1 de envio do e-mail de boas-vindas falhou:',
-                    error || data?.error,
-                  )
-                  // Retry once after 2 seconds
-                  setTimeout(() => {
-                    supabase.functions
-                      .invoke('process-order-notifications', {
-                        body: {
-                          event_type: 'welcome_email',
-                          customer_email: email.trim(),
-                          customer_name: fullName.trim() || 'Cliente',
-                        },
-                      })
-                      .catch((retryErr) =>
-                        console.warn('Retry do e-mail de boas-vindas falhou:', retryErr),
-                      )
-                  }, 2000)
-                } else {
-                  console.log('E-mail de boas-vindas disparado com sucesso:', data)
-                }
-              })
-              .catch((err) => {
-                console.warn('Erro ao invocar função de boas-vindas:', err)
-              })
-          } catch (invokeErr) {
-            console.warn('Falha no disparo do e-mail de boas-vindas:', invokeErr)
+          // Dispara o e-mail de boas-vindas via hook do Skip Cloud (Resend), com 1 retry
+          const welcomePayload = {
+            template_slug: 'welcome_email',
+            recipient: email.trim(),
+            variables: { nome_cliente: fullName.trim() || 'Cliente' },
           }
+          const sendWelcome = () =>
+            pb
+              .send('/api/meyves/email/test', { method: 'POST', body: welcomePayload })
+              .catch((err: any) => {
+                console.warn('Envio do e-mail de boas-vindas falhou:', err)
+                setTimeout(() => {
+                  pb.send('/api/meyves/email/test', { method: 'POST', body: welcomePayload }).catch(
+                    (retryErr: any) =>
+                      console.warn('Retry do e-mail de boas-vindas falhou:', retryErr),
+                  )
+                }, 2000)
+              })
+          sendWelcome()
 
           toast({ title: 'Conta criada com sucesso! Faça login para continuar.' })
           setMode('login')

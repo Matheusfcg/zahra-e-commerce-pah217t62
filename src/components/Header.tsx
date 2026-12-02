@@ -25,7 +25,7 @@ import {
 import { useCart } from '@/contexts/CartContext'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/use-auth'
-import { supabase } from '@/lib/supabase/client'
+
 import { optimizeImage } from '@/lib/image'
 import { getBrandInfoCached, BrandSettings } from '@/services/siteContent'
 
@@ -132,16 +132,7 @@ export function Header() {
   }, [])
 
   useEffect(() => {
-    if (user) {
-      supabase
-        .from('user_profiles')
-        .select('is_admin')
-        .eq('id', user.id)
-        .single()
-        .then(({ data }) => setIsAdmin(!!(data as any)?.is_admin))
-    } else {
-      setIsAdmin(false)
-    }
+    setIsAdmin(user?.role === 'admin')
   }, [user])
 
   useEffect(() => {

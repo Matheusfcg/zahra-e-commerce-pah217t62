@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Instagram, Facebook, Mail, Phone, Loader2 } from 'lucide-react'
-import { supabase } from '@/lib/supabase/client'
+import { subscribeToNewsletter } from '@/services/newsletter'
 import { toast } from 'sonner'
 import { getBrandInfoCached } from '@/services/siteContent'
 
@@ -38,14 +38,10 @@ export function Footer() {
       return
     }
     setSubscribing(true)
-    const { error } = await supabase.from('newsletter_subscribers').insert([{ email: trimmed }])
+    const { error } = await subscribeToNewsletter(trimmed)
     setSubscribing(false)
     if (error) {
-      if (error.code === '23505') {
-        toast.info('Você já está inscrito!')
-      } else {
-        toast.error('Erro ao se inscrever. Tente novamente.')
-      }
+      toast.error('Erro ao se inscrever. Tente novamente.')
       return
     }
     toast.success('Obrigado por se inscrever! Você receberá nossas novidades em breve.')

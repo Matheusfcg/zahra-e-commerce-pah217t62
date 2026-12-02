@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/use-auth'
-import { supabase } from '@/lib/supabase/client'
+import { fetchUserOrders } from '@/services/orders'
 import {
   Loader2,
   Package,
@@ -20,50 +20,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Separator } from '@/components/ui/separator'
 import { ProgressiveImage } from '@/components/ui/ProgressiveImage'
 import { optimizeImage } from '@/lib/image'
-
-type OrderItem = {
-  quantity: number
-  price_at_purchase: number
-  product_id: string
-  size_name: string | null
-  color_name: string | null
-  products: { name: string; product_images: { url: string }[] } | null
-}
-
-type Order = {
-  id: string
-  created_at: string
-  status: string
-  total_amount: number
-  payment_method: string | null
-  invoice_url: string | null
-  tracking_code: string | null
-  carrier_name: string | null
-  shipping_method: string | null
-  shipping_cost: number | null
-  delivery_days: number | null
-  estimated_delivery_date: string | null
-  shipping_zip_code: string | null
-  shipping_street: string | null
-  shipping_number: string | null
-  shipping_complement: string | null
-  shipping_neighborhood: string | null
-  shipping_city: string | null
-  shipping_state: string | null
-  order_items: OrderItem[]
-}
-
-const getStatusLabel = (status: string) => {
-  const map: Record<string, string> = {
-    pending: 'Pendente',
-    processing: 'Em Processamento',
-    paid: 'Pago',
-    shipped: 'Enviado',
-    delivered: 'Entregue',
-    canceled: 'Cancelado',
-  }
-  return map[status] || status
-}
 
 const getStatusColor = (status: string) => {
   switch (status) {
@@ -108,33 +64,18 @@ export default function Orders() {
     }
     const fetchOrders = async () => {
       setIsLoading(true)
-      const { data, error } = await supabase
-        .from('orders')
-        .select(`
-          id, created_at, status, total_amount, payment_method, invoice_url,
-          shipping_zip_code, shipping_street, shipping_number, shipping_complement,
-          shipping_neighborhood, shipping_city, shipping_state,
-          tracking_code, carrier_name, shipping_method, shipping_cost, delivery_days, estimated_delivery_date,
-          order_items (quantity, price_at_purchase, product_id, size_name, color_name, products (name, product_images(url)))
-        `)
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-
-      if (error) console.error('Error fetching orders:', error)
-      if (data) setOrders(data as unknown as Order[])
+      try {
+        const data = await fetchUserOrders(user.id)
+        setOrders(data as unknown as Order[])
+      } catch (err) {
+        console.error('Error fetching orders:', err)
+      }
       setIsLoading(false)
     }
     fetchOrders()
-    const channel = supabase
-      .channel('user-orders-realtime')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'orders', filter: `user_id=eq.${user.id}` },
-        () => fetchOrders(),
-      )
-      .subscribe()
+    const interval = setInterval(fetchOrders, 30000)
     return () => {
-      supabase.removeChannel(channel)
+      clearInterval(interval)
     }
   }, [user])
 

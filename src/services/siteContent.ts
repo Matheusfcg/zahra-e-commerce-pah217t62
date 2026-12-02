@@ -1,4 +1,5 @@
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 const MEMORY_CACHE = new Map<string, { data: any; expiresAt: number }>()
 const DEFAULT_TTL_MS = 10 * 60 * 1000 // 10 minutes
@@ -75,11 +76,20 @@ export const smartCache = {
 }
 
 const CACHE_KEYS = {
-  SITE_CONTENT: 'site_content_cache_v5',
-  FEATURED_CATEGORIES: 'featured_categories_cache_v4',
-  ALL_CATEGORIES: 'all_categories_cache_v4',
-  EXCHANGE_POLICY: 'exchange_policy_cache_v4',
-  BRAND_INFO: 'brand_info_cache_v2',
+  SITE_CONTENT: 'site_content_cache_v6',
+  FEATURED_CATEGORIES: 'featured_categories_cache_v5',
+  ALL_CATEGORIES: 'all_categories_cache_v5',
+  EXCHANGE_POLICY: 'exchange_policy_cache_v5',
+  BRAND_INFO: 'brand_info_cache_v3',
+}
+
+// Chave 'site_content' em site_settings guarda um JSON { section_key: content_value }
+const fetchSiteContentMap = async (): Promise<Record<string, string>> => {
+  const recs = await pb.collection('site_settings').getFullList({
+    filter: pb.filter('key = {:k}', { k: 'site_content' }),
+    requestKey: null,
+  })
+  return (recs[0]?.value as Record<string, string>) || {}
 }
 
 /**
@@ -94,27 +104,21 @@ export async function getSiteContentCached(forceRefresh = false): Promise<Record
   }
 
   try {
-    const { data, error } = await supabase.from('site_content').select('section_key, content_value')
-
-    if (error) throw error
-
-    if (data) {
-      const map = data.reduce(
-        (acc, curr) => ({ ...acc, [curr.section_key]: curr.content_value }),
-        {} as Record<string, string>,
-      )
-      smartCache.set(CACHE_KEYS.SITE_CONTENT, map, 15 * 60 * 1000) // 15 mins
+    const map = await fetchSiteContentMap()
+    if (Object.keys(map).length > 0) {
+      smartCache.set(CACHE_KEYS.SITE_CONTENT, map, 15 * 60 * 1000)
       return map
     }
   } catch (e) {
-    console.warn('Failed to fetch site_content:', e)
+    console.warn('Failed to fetch site_content:', getErrorMessage(e))
   }
 
   return smartCache.get<Record<string, string>>(CACHE_KEYS.SITE_CONTENT) || {}
 }
 
 /**
- * Fetch featured categories for homepage with cache
+ * Fetch featured categories for homepage with cache.
+ * As categorias migram para site_settings.key='categories' (array de objetos).
  */
 export async function getFeaturedCategoriesCached(forceRefresh = false): Promise<any[]> {
   if (!forceRefresh) {
@@ -125,20 +129,18 @@ export async function getFeaturedCategoriesCached(forceRefresh = false): Promise
   }
 
   try {
-    const { data, error } = await supabase
-      .from('categories')
-      .select('*')
-      .eq('is_featured', true)
-      .order('created_at')
-
-    if (error) throw error
-
-    if (data) {
-      smartCache.set(CACHE_KEYS.FEATURED_CATEGORIES, data, 15 * 60 * 1000)
-      return data
+    const recs = await pb.collection('site_settings').getFullList({
+      filter: pb.filter('key = {:k}', { k: 'categories' }),
+      requestKey: null,
+    })
+    const cats = (recs[0]?.value as any[]) || []
+    const featured = cats.filter((c) => c.is_featured)
+    if (featured.length > 0 || cats.length > 0) {
+      smartCache.set(CACHE_KEYS.FEATURED_CATEGORIES, featured, 15 * 60 * 1000)
+      return featured
     }
   } catch (e) {
-    console.warn('Failed to fetch featured categories:', e)
+    console.warn('Failed to fetch featured categories:', getErrorMessage(e))
   }
 
   return smartCache.get<any[]>(CACHE_KEYS.FEATURED_CATEGORIES) || []
@@ -156,17 +158,18 @@ export async function getCategoriesCached(forceRefresh = false): Promise<string[
   }
 
   try {
-    const { data, error } = await supabase.from('categories').select('name').order('name')
-
-    if (error) throw error
-
-    if (data) {
-      const names = data.map((c: any) => c.name)
+    const recs = await pb.collection('site_settings').getFullList({
+      filter: pb.filter('key = {:k}', { k: 'categories' }),
+      requestKey: null,
+    })
+    const cats = (recs[0]?.value as any[]) || []
+    const names = cats.map((c: any) => c.name).sort()
+    if (names.length > 0) {
       smartCache.set(CACHE_KEYS.ALL_CATEGORIES, names, 15 * 60 * 1000)
       return names
     }
   } catch (e) {
-    console.warn('Failed to fetch categories:', e)
+    console.warn('Failed to fetch categories:', getErrorMessage(e))
   }
 
   return smartCache.get<string[]>(CACHE_KEYS.ALL_CATEGORIES) || []
@@ -184,20 +187,14 @@ export async function getExchangePolicyCached(forceRefresh = false): Promise<str
   }
 
   try {
-    const { data, error } = await supabase
-      .from('site_content')
-      .select('content_value')
-      .eq('section_key', 'exchange_return_policy')
-      .maybeSingle()
-
-    if (error) throw error
-
-    if (data?.content_value) {
-      smartCache.set(CACHE_KEYS.EXCHANGE_POLICY, data.content_value, 30 * 60 * 1000)
-      return data.content_value
+    const content = await getSiteContentCached(forceRefresh)
+    const value = content.exchange_return_policy || null
+    if (value) {
+      smartCache.set(CACHE_KEYS.EXCHANGE_POLICY, value, 30 * 60 * 1000)
+      return value
     }
   } catch (e) {
-    console.warn('Failed to fetch exchange policy:', e)
+    console.warn('Failed to fetch exchange policy:', getErrorMessage(e))
   }
 
   return smartCache.get<string>(CACHE_KEYS.EXCHANGE_POLICY) || null
@@ -226,7 +223,7 @@ export function invalidateSiteContentCache(): void {
 }
 
 /**
- * Fetch brand info with persistent caching and fallback to default "MEYVES"
+ * Fetch brand info with persistent caching and fallback to default "Meyve"
  */
 export async function getBrandInfoCached(forceRefresh = false): Promise<BrandSettings> {
   const fallback: BrandSettings = {
@@ -245,7 +242,7 @@ export async function getBrandInfoCached(forceRefresh = false): Promise<BrandSet
 
   try {
     const content = await getSiteContentCached(forceRefresh)
-    // Distinguish between undefined (fallback to brandName) and explicitly set (even empty '')
+    // Distingue undefined (usa fallback) de string vazia definida explicitamente
     const emailHeaderBrandName =
       content.email_header_brand_name !== undefined
         ? content.email_header_brand_name
@@ -258,14 +255,47 @@ export async function getBrandInfoCached(forceRefresh = false): Promise<BrandSet
       brandColor: content.brand_color?.trim() || fallback.brandColor,
       brandFontSize: content.brand_font_size?.trim() || fallback.brandFontSize,
       emailHeaderBrandName,
-      // If undefined in database, fallback to '' (or content_value if saved)
       emailHeaderTagline:
         content.email_header_tagline !== undefined ? content.email_header_tagline : '',
     }
     smartCache.set(CACHE_KEYS.BRAND_INFO, result, 15 * 60 * 1000)
     return result
   } catch (e) {
-    console.warn('Failed to fetch brand info:', e)
+    console.warn('Failed to fetch brand info:', getErrorMessage(e))
     return fallback
   }
+}
+
+/**
+ * Salva o mapa de conteúdo do site (usado pelo admin de textos).
+ * Cria a chave 'site_content' em site_settings se ainda não existir.
+ */
+export async function saveSiteContentMap(map: Record<string, string>): Promise<void> {
+  const recs = await pb.collection('site_settings').getFullList({
+    filter: pb.filter('key = {:k}', { k: 'site_content' }),
+    requestKey: null,
+  })
+  if (recs.length) {
+    await pb.collection('site_settings').update(recs[0].id, { value: map })
+  } else {
+    await pb.collection('site_settings').create({ key: 'site_content', value: map })
+  }
+  smartCache.set(CACHE_KEYS.SITE_CONTENT, map, 15 * 60 * 1000)
+}
+
+/**
+ * Salva a lista de categorias em site_settings.key='categories'.
+ */
+export async function saveCategories(cats: any[]): Promise<void> {
+  const recs = await pb.collection('site_settings').getFullList({
+    filter: pb.filter('key = {:k}', { k: 'categories' }),
+    requestKey: null,
+  })
+  if (recs.length) {
+    await pb.collection('site_settings').update(recs[0].id, { value: cats })
+  } else {
+    await pb.collection('site_settings').create({ key: 'categories', value: cats })
+  }
+  smartCache.remove(CACHE_KEYS.ALL_CATEGORIES, 'session')
+  smartCache.remove(CACHE_KEYS.FEATURED_CATEGORIES, 'session')
 }

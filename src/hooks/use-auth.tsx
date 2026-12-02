@@ -1,15 +1,26 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
-import { User, Session } from '@supabase/supabase-js'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import type { RecordModel } from 'pocketbase'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role: string
+  avatarUrl?: string | null
+}
 
 interface AuthContextType {
-  user: User | null
-  session: Session | null
+  user: AuthUser | null
+  /** Registro cru do PocketBase (mantém compat com telas que usam user.id) */
+  profile: RecordModel | null
   signUp: (email: string, password: string, metadata?: any) => Promise<{ error: any }>
   signIn: (email: string, password: string) => Promise<{ error: any; data?: any }>
   signOut: () => Promise<{ error: any }>
   resetPassword: (email: string) => Promise<{ error: any }>
   updatePassword: (password: string) => Promise<{ error: any }>
+  updateProfile: (data: { name?: string; avatar?: File }) => Promise<{ error: any }>
   loading: boolean
 }
 
@@ -21,15 +32,18 @@ export const useAuth = () => {
   return context
 }
 
-// Mapeia o erro cru do Supabase para uma mensagem amigável e sem ambiguidade.
-function toFriendlyError(error: { message?: string; status?: number; code?: string } | null) {
-  if (!error) return null
-  const msg = error.message || ''
-  const lower = msg.toLowerCase()
+// Mapeia o erro cru do PocketBase para uma mensagem amigável e sem ambiguidade.
+function toFriendlyError(err: any) {
+  if (!err) return null
+  const msg = getErrorMessage(err)
+  const lower = (msg || '').toLowerCase()
+  const status = err?.status || err?.response?.status || 0
 
   if (
-    error.status === 400 &&
-    (lower.includes('invalid login credentials') || lower.includes('invalid_grant'))
+    status === 400 &&
+    (lower.includes('failed to authenticate') ||
+      lower.includes('invalid login') ||
+      lower.includes('credenciais'))
   ) {
     return {
       message: 'E-mail ou senha incorretos. Verifique e tente novamente.',
@@ -37,14 +51,18 @@ function toFriendlyError(error: { message?: string; status?: number; code?: stri
       status: 400,
     }
   }
-  if (lower.includes('email not confirmed') || lower.includes('not confirmed')) {
+  if (
+    lower.includes('not verified') ||
+    lower.includes('não confirmado') ||
+    lower.includes('nao confirmado')
+  ) {
     return {
       message: 'E-mail ainda não confirmado. Verifique sua caixa de entrada.',
       code: 'email_not_confirmed',
       status: 400,
     }
   }
-  if (lower.includes('too many requests') || error.status === 429) {
+  if (lower.includes('too many requests') || status === 429) {
     return {
       message: 'Muitas tentativas seguidas. Aguarde um minuto e tente novamente.',
       code: 'rate_limited',
@@ -62,97 +80,139 @@ function toFriendlyError(error: { message?: string; status?: number; code?: stri
       status: 0,
     }
   }
-  return { message: msg || 'Erro inesperado ao fazer login.', status: error.status || 500 }
+  return { message: msg || 'Erro inesperado ao fazer login.', status }
 }
 
+const mapUser = (rec: RecordModel): AuthUser => ({
+  id: rec.id,
+  email: rec.email,
+  name: rec.name || rec.email,
+  role: rec.role || 'customer',
+  avatarUrl: rec.avatar ? pb.files.getUrl(rec, rec.avatar) : null,
+})
+
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null)
-  const [session, setSession] = useState<Session | null>(null)
+  const [profile, setProfile] = useState<RecordModel | null>(pb.authStore.record as any)
+  const [user, setUser] = useState<AuthUser | null>(
+    pb.authStore.isValid ? mapUser(pb.authStore.record as any) : null,
+  )
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
+    const sync = (record: RecordModel | null) => {
+      setProfile(record)
+      setUser(record && pb.authStore.isValid ? mapUser(record) : null)
+    }
+
+    // Estado inicial: valida o token em cache (sem rede se ainda válido)
+    if (pb.authStore.isValid) {
+      sync(pb.authStore.record as any)
+      // Revalida em background para não travar a tela se o token expirou
+      pb.collection('users')
+        .authRefresh()
+        .then(({ record }) => sync(record))
+        .catch(() => {
+          // token expirado/revogado: mantém o usuário visível até a próxima navegação,
+          // mas se a API falhar de novo limpa a sessão
+          pb.collection('users')
+            .authRefresh()
+            .catch(() => {
+              pb.authStore.clear()
+              sync(null)
+            })
+        })
+    }
+    setLoading(false)
+
+    return pb.authStore.onChange((_token, record) => {
+      sync(record as any)
     })
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
-    })
-    return () => subscription.unsubscribe()
   }, [])
 
   const signUp = async (email: string, password: string, metadata?: any) => {
-    const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : ''
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo: redirectOrigin ? `${redirectOrigin}/` : undefined,
-        data: metadata,
-      },
-    })
-    return { error: toFriendlyError(error) }
+    try {
+      await pb.collection('users').create({
+        email,
+        password,
+        passwordConfirm: password,
+        name: metadata?.name || '',
+        role: 'customer',
+      })
+      // Se o auth exige verificação, pedimos o e-mail de confirmação
+      try {
+        await pb.collection('users').requestVerification(email)
+      } catch {
+        // Ok se o envio falhar — o cadastro já foi criado
+      }
+      return { error: null }
+    } catch (err) {
+      return { error: toFriendlyError(err) }
+    }
   }
 
-  // Fluxo único e direto: signInWithPassword no cliente Supabase.
-  // Sem fallbacks paralelos, sem manipulação de localStorage, sem segunda
-  // chamada — o cliente já resolve rede/refresh/parse e devolve o erro real.
   const signIn = async (email: string, password: string) => {
     const cleanEmail = email.trim().toLowerCase()
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password,
-      })
-
-      if (error) {
-        console.warn('[Supabase Auth] signInWithPassword falhou:', {
-          message: error.message,
-          status: error.status,
-          code: error.code,
-        })
-        return { data: null, error: toFriendlyError(error) }
-      }
-
-      return { data, error: null }
-    } catch (err: any) {
-      console.error('[Supabase Auth] Exceção no signIn:', err)
-      return {
-        data: null,
-        error: toFriendlyError({
-          message: err?.message || 'Erro inesperado ao fazer login.',
-          status: err?.status,
-        }),
-      }
+      const auth = await pb.collection('users').authWithPassword(cleanEmail, password)
+      return { data: auth, error: null }
+    } catch (err) {
+      console.warn('[PocketBase Auth] authWithPassword falhou:', getErrorMessage(err))
+      return { data: null, error: toFriendlyError(err) }
     }
   }
 
   const signOut = async () => {
-    const { error } = await supabase.auth.signOut()
-    return { error }
+    pb.authStore.clear()
+    return { error: null }
   }
 
   const resetPassword = async (email: string) => {
-    const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : ''
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: redirectOrigin ? `${redirectOrigin}/` : undefined,
-    })
-    return { error: toFriendlyError(error) }
+    try {
+      await pb.collection('users').requestPasswordReset(email.trim().toLowerCase())
+      return { error: null }
+    } catch (err) {
+      return { error: toFriendlyError(err) }
+    }
   }
 
   const updatePassword = async (password: string) => {
-    const { error } = await supabase.auth.updateUser({ password })
-    return { error: toFriendlyError(error) }
+    try {
+      if (!pb.authStore.isValid) throw new Error('Sessão expirada. Faça login novamente.')
+      await pb
+        .collection('users')
+        .update(pb.authStore.record!.id, { password, passwordConfirm: password })
+      return { error: null }
+    } catch (err) {
+      return { error: toFriendlyError(err) }
+    }
+  }
+
+  const updateProfile = async (data: { name?: string; avatar?: File }) => {
+    try {
+      if (!pb.authStore.isValid) throw new Error('Sessão expirada. Faça login novamente.')
+      const payload: any = {}
+      if (data.name !== undefined) payload.name = data.name
+      if (data.avatar) payload.avatar = data.avatar
+      await pb.collection('users').update(pb.authStore.record!.id, payload)
+      return { error: null }
+    } catch (err) {
+      return { error: toFriendlyError(err) }
+    }
   }
 
   return (
     <AuthContext.Provider
-      value={{ user, session, signUp, signIn, signOut, resetPassword, updatePassword, loading }}
+      value={{
+        user,
+        profile,
+        signUp,
+        signIn,
+        signOut,
+        resetPassword,
+        updatePassword,
+        updateProfile,
+        loading,
+      }}
     >
       {children}
     </AuthContext.Provider>

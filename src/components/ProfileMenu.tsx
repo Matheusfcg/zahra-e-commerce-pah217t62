@@ -19,35 +19,20 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { useEffect, useState, ReactNode } from 'react'
-import { supabase } from '@/lib/supabase/client'
-import type { User as SupabaseUser } from '@supabase/supabase-js'
+import { ReactNode } from 'react'
 
 interface ProfileMenuProps {
-  renderTrigger?: (user: SupabaseUser | null, profile: any) => ReactNode
+  renderTrigger?: (
+    user: { email: string; name: string; avatarUrl?: string | null },
+    profile: any,
+  ) => ReactNode
 }
 
 export function ProfileMenu({ renderTrigger }: ProfileMenuProps) {
-  const { user, signOut } = useAuth()
+  const { user, profile, signOut } = useAuth()
   const navigate = useNavigate()
-  const [isAdmin, setIsAdmin] = useState(false)
-  const [profile, setProfile] = useState<any>(null)
 
-  useEffect(() => {
-    if (user) {
-      supabase
-        .from('user_profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single()
-        .then(({ data }) => {
-          if (data) {
-            setIsAdmin(data.is_admin)
-            setProfile(data)
-          }
-        })
-    }
-  }, [user])
+  const isAdmin = user?.role === 'admin'
 
   const handleSignOut = async () => {
     await signOut()
@@ -62,11 +47,9 @@ export function ProfileMenu({ renderTrigger }: ProfileMenuProps) {
       className="relative h-9 w-9 rounded-full ml-1 hover:bg-muted/50 transition-colors"
     >
       <Avatar className="h-9 w-9 border border-border/50">
-        <AvatarImage src={profile?.avatar_url || ''} alt={profile?.full_name || ''} />
+        <AvatarImage src={user.avatarUrl || ''} alt={user.name || ''} />
         <AvatarFallback className="bg-primary/5 text-primary text-xs font-medium">
-          {profile?.full_name?.charAt(0)?.toUpperCase() ||
-            user.email?.charAt(0)?.toUpperCase() ||
-            'U'}
+          {user.name?.charAt(0)?.toUpperCase() || user.email?.charAt(0)?.toUpperCase() || 'U'}
         </AvatarFallback>
       </Avatar>
     </Button>
@@ -80,7 +63,7 @@ export function ProfileMenu({ renderTrigger }: ProfileMenuProps) {
       <DropdownMenuContent className="w-56 mt-1" align="end" forceMount>
         <DropdownMenuLabel className="font-normal p-3 bg-muted/20">
           <div className="flex flex-col space-y-1">
-            <p className="text-sm font-medium leading-none">{profile?.full_name || 'Usuário'}</p>
+            <p className="text-sm font-medium leading-none">{user.name || 'Usuário'}</p>
             <p className="text-xs leading-none text-muted-foreground truncate">{user.email}</p>
           </div>
         </DropdownMenuLabel>

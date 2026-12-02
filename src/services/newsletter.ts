@@ -1,34 +1,62 @@
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 export type NewsletterSubscriber = {
   id: string
   email: string
-  is_active: boolean
+  name: string | null
   created_at: string
 }
 
-export async function subscribeToNewsletter(email: string) {
-  const { data, error } = await supabase.from('newsletter_subscribers').insert([{ email }]).select()
-  return { data, error }
+const mapSubscriber = (rec: any): NewsletterSubscriber => ({
+  id: rec.id,
+  email: rec.email,
+  name: rec.name || null,
+  created_at: rec.created,
+})
+
+export async function subscribeToNewsletter(email: string, name?: string) {
+  try {
+    const existing = await pb.collection('newsletter_subscribers').getFullList({
+      filter: pb.filter('email = {:e}', { e: email }),
+      requestKey: null,
+    })
+    if (existing.length) return { data: mapSubscriber(existing[0]), error: null }
+    const rec = await pb.collection('newsletter_subscribers').create({ email, name: name || '' })
+    return { data: mapSubscriber(rec), error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function fetchSubscribers() {
-  const { data, error } = await supabase
-    .from('newsletter_subscribers')
-    .select('*')
-    .eq('is_active', true)
-    .order('created_at', { ascending: false })
-  return { data: data as NewsletterSubscriber[] | null, error }
+  try {
+    const recs = await pb
+      .collection('newsletter_subscribers')
+      .getFullList({ sort: '-created', requestKey: null })
+    return { data: recs.map(mapSubscriber), error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function deleteSubscriber(id: string) {
-  const { error } = await supabase.from('newsletter_subscribers').delete().eq('id', id)
-  return { error }
+  try {
+    await pb.collection('newsletter_subscribers').delete(id)
+    return { error: null }
+  } catch (err) {
+    return { error: { message: getErrorMessage(err) } }
+  }
 }
 
-export async function sendNewsletter(subject: string, content: string) {
-  const { data, error } = await supabase.functions.invoke('send-newsletter', {
-    body: { subject, content },
-  })
-  return { data, error }
+export async function sendNewsletter(subject: string, html: string) {
+  try {
+    const res = await pb.send('/api/meyves/newsletter/send', {
+      method: 'POST',
+      body: { subject, html },
+    })
+    return { data: res, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }

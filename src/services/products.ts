@@ -1,4 +1,5 @@
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 export type ProductColor = {
   id: string
@@ -67,150 +68,241 @@ async function fetchWithCache<T>(key: string, fetcher: () => Promise<T>): Promis
   return data
 }
 
-const PRODUCT_SELECT =
-  'id, slug, name, price, quantity, description, composition, measurements, is_promotion, is_featured, show_in_carousel, category, weight_g, height_cm, width_cm, length_cm, product_colors(id, name, hex_value, image_url), product_images(id, url, display_order, is_cover), product_sizes(id, size_name, quantity), product_variants(id, size_name, color_name, quantity)'
+const fileUrl = (rec: any, filename: string, thumb?: string) => {
+  if (!filename) return null
+  const base = `${pb.baseUrl}/api/files/${rec.collectionId}/${rec.id}/${filename}`
+  return thumb ? `${base}?thumb=${thumb}` : base
+}
+
+// Normaliza um registro products (+ product_variants expandidas) no formato Product da UI.
+// image_urls (JSON, migrado do Supabase) é usado quando o produto ainda não tem fotos
+// nativas no storage do Skip Cloud.
+export const mapProduct = (rec: any): Product => {
+  const imageUrls: string[] = Array.isArray(rec.image_urls) ? rec.image_urls : []
+  const photos: string[] = Array.isArray(rec.photos) ? rec.photos : []
+
+  const product_images: ProductImage[] =
+    photos.length > 0
+      ? photos.map((f, i) => ({
+          id: `${rec.id}-photo-${i}`,
+          url: fileUrl(rec, f),
+          display_order: i,
+          is_cover: i === 0,
+        }))
+      : imageUrls.map((u, i) => ({
+          id: `${rec.id}-img-${i}`,
+          url: u,
+          display_order: i,
+          is_cover: i === 0,
+        }))
+
+  const variants: ProductVariant[] = (rec.expand?.product_variants || []).map((v: any) => ({
+    id: v.id,
+    size_name: v.size || '',
+    color_name: v.color || '',
+    quantity: v.stock ?? 0,
+  }))
+
+  // Regra de estoque: grade zerada + Estoque Total positivo => produto DISPONÍVEL.
+  const totalVariantStock = variants.reduce((acc, v) => acc + (v.quantity || 0), 0)
+  const effectiveQuantity =
+    totalVariantStock === 0 && (rec.stock_total ?? 0) > 0
+      ? rec.stock_total
+      : variants.reduce(
+          (acc, v) => acc + (v.quantity || 0),
+          (rec.stock_total ?? 0) > 0 && totalVariantStock === 0 ? 0 : 0,
+        ) ||
+        (rec.stock_total ?? 0)
+
+  return {
+    id: rec.id,
+    slug: rec.slug,
+    name: rec.name,
+    price: Number(rec.price || 0),
+    quantity: effectiveQuantity,
+    description: rec.description || '',
+    composition: rec.composition || '',
+    measurements: rec.measurements || '',
+    is_promotion: !!rec.is_promotion,
+    is_featured: !!rec.is_featured,
+    show_in_carousel: !!rec.show_in_carousel,
+    category: rec.category || '',
+    weight_g: rec.weight_g || 0,
+    height_cm: rec.height_cm || 0,
+    width_cm: rec.width_cm || 0,
+    length_cm: rec.length_cm || 0,
+    product_colors: [],
+    product_images,
+    product_sizes: [],
+    product_variants: variants,
+  }
+}
+
+const EXPAND = 'product_variants'
+
+const mapAll = (recs: any[]): Product[] => recs.map(mapProduct)
 
 export async function getFeaturedProducts() {
   return fetchWithCache('featured', async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .eq('is_featured', true)
-      .order('created_at', { ascending: false })
-      .limit(4)
-
-    if (error) throw error
-    return data as Product[]
+    try {
+      const recs = await pb.collection('products').getList(1, 4, {
+        filter: 'is_featured = true',
+        sort: '-created',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      return mapAll(recs.items)
+    } catch (err) {
+      console.error('getFeaturedProducts:', getErrorMessage(err))
+      return []
+    }
   })
 }
 
 export async function getProducts(category?: string, isPromotion?: boolean) {
   const key = `products-${category || 'all'}-${isPromotion || 'all'}`
   return fetchWithCache(key, async () => {
-    let query = supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .order('created_at', { ascending: false })
-
-    if (category) {
-      query = query.ilike('category', category)
+    try {
+      const filters: string[] = []
+      const params: Record<string, unknown> = {}
+      if (category) {
+        filters.push('category ~ {:cat}')
+        params.cat = category
+      }
+      if (isPromotion) {
+        filters.push('is_promotion = true')
+      }
+      const recs = await pb.collection('products').getFullList({
+        filter: filters.join(' && ') || undefined,
+        sort: '-created',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      return mapAll(recs)
+    } catch (err) {
+      console.error('getProducts:', getErrorMessage(err))
+      return []
     }
-
-    if (isPromotion) {
-      query = query.eq('is_promotion', true)
-    }
-
-    const { data, error } = await query
-
-    if (error) throw error
-    return data as Product[]
   })
 }
 
 export async function getProductBySlug(slug: string) {
   return fetchWithCache(`product-slug-${slug}`, async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .eq('slug', slug)
-      .single()
-
-    if (error) throw error
-    return data as Product
+    const recs = await pb.collection('products').getFullList({
+      filter: pb.filter('slug = {:s}', { s: slug }),
+      expand: EXPAND,
+      limit: 1,
+      requestKey: null,
+    })
+    if (!recs.length) throw new Error('Produto não encontrado')
+    return mapProduct(recs[0])
   })
 }
 
 export async function getProductByName(name: string) {
   return fetchWithCache(`product-name-${name}`, async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .ilike('name', name)
-      .limit(1)
-      .maybeSingle()
-
-    if (error) throw error
-    return data as Product | null
+    try {
+      const recs = await pb.collection('products').getFullList({
+        filter: pb.filter('name ~ {:n}', { n: name }),
+        expand: EXPAND,
+        limit: 1,
+        requestKey: null,
+      })
+      return recs.length ? mapProduct(recs[0]) : null
+    } catch (err) {
+      console.error('getProductByName:', getErrorMessage(err))
+      return null
+    }
   })
 }
 
 export async function getCarouselProducts() {
   return fetchWithCache('carousel', async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .eq('show_in_carousel', true)
-      .gt('quantity', 0)
-      .order('created_at', { ascending: false })
-      .limit(5)
-
-    if (error) throw error
-    return data as Product[]
+    try {
+      const recs = await pb.collection('products').getList(1, 5, {
+        filter: 'show_in_carousel = true',
+        sort: '-created',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      return mapAll(recs.items)
+    } catch (err) {
+      console.error('getCarouselProducts:', getErrorMessage(err))
+      return []
+    }
   })
 }
 
 export async function getHighlightedProducts() {
   return fetchWithCache('highlighted', async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .or('show_in_carousel.eq.true,is_featured.eq.true')
-      .gt('quantity', 0)
-      .order('created_at', { ascending: false })
-      .limit(8)
-
-    if (error) throw error
-    return data as Product[]
+    try {
+      const recs = await pb.collection('products').getList(1, 8, {
+        filter: 'show_in_carousel = true || is_featured = true',
+        sort: '-created',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      return mapAll(recs.items)
+    } catch (err) {
+      console.error('getHighlightedProducts:', getErrorMessage(err))
+      return []
+    }
   })
 }
 
 export async function getMixedCollectionProducts() {
   return fetchWithCache('mixed-collection', async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .order('created_at', { ascending: false })
-      .limit(20)
-
-    if (error) throw error
-
-    const uniqueProducts: Product[] = []
-    const names = new Set<string>()
-
-    for (const product of data as Product[]) {
-      if (!names.has(product.name)) {
-        names.add(product.name)
-        uniqueProducts.push(product)
+    try {
+      const recs = await pb.collection('products').getList(1, 20, {
+        sort: '-created',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      const uniqueProducts: Product[] = []
+      const names = new Set<string>()
+      for (const product of mapAll(recs.items)) {
+        if (!names.has(product.name)) {
+          names.add(product.name)
+          uniqueProducts.push(product)
+        }
       }
+      return uniqueProducts.slice(0, 6)
+    } catch (err) {
+      console.error('getMixedCollectionProducts:', getErrorMessage(err))
+      return []
     }
-
-    return uniqueProducts.slice(0, 6)
   })
 }
 
 export async function getTopStockProducts() {
   return fetchWithCache('top-stock', async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .order('quantity', { ascending: false })
-      .limit(5)
-
-    if (error) throw error
-    return data as Product[]
+    try {
+      const recs = await pb.collection('products').getList(1, 5, {
+        sort: '-stock_total',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      return mapAll(recs.items)
+    } catch (err) {
+      console.error('getTopStockProducts:', getErrorMessage(err))
+      return []
+    }
   })
 }
 
 export async function getHomepageProducts() {
   return fetchWithCache('homepage-products', async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select(PRODUCT_SELECT)
-      .or('is_featured.eq.true,show_in_carousel.eq.true')
-      .order('created_at', { ascending: false })
-      .limit(8)
-
-    if (error) throw error
-    return data as Product[]
+    try {
+      const recs = await pb.collection('products').getList(1, 8, {
+        filter: 'is_featured = true || show_in_carousel = true',
+        sort: '-created',
+        expand: EXPAND,
+        requestKey: null,
+      })
+      return mapAll(recs.items)
+    } catch (err) {
+      console.error('getHomepageProducts:', getErrorMessage(err))
+      return []
+    }
   })
 }

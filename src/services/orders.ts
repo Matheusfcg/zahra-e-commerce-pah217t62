@@ -1,4 +1,5 @@
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 export const ORDER_STATUSES = [
   { value: 'pending', label: 'Pendente' },
@@ -15,24 +16,26 @@ export const getStatusLabel = (status: string): string => {
 }
 
 export type OrderItem = {
+  id?: string
   quantity: number
   price_at_purchase: number
   product_id: string | null
-  size_name: string | null
-  color_name: string | null
-  products: { name: string; product_images: { url: string }[] } | null
+  product_name?: string | null
+  product_image?: string | null
+  size: string | null
+  color: string | null
 }
 
 export type Order = {
   id: string
-  created_at: string | null
+  created: string
   status: string
   total_amount: number
   payment_method: string | null
   customer_name: string | null
   customer_email: string
   customer_phone: string | null
-  user_id: string | null
+  user: string | null
   invoice_url: string | null
   tracking_code: string | null
   carrier_name: string | null
@@ -46,60 +49,104 @@ export type Order = {
   shipping_neighborhood: string | null
   shipping_city: string | null
   shipping_state: string | null
-  email_confirmation_status: string | null
-  email_confirmation_sent_at: string | null
-  email_confirmation_error: string | null
   estimated_delivery_date: string | null
-  order_items: OrderItem[]
+  items: OrderItem[]
+  expand?: { items?: OrderItem[] }
 }
 
-const ORDER_SELECT = `
-  id, created_at, status, total_amount, payment_method,
-  customer_name, customer_email, customer_phone, user_id, invoice_url,
-  tracking_code, carrier_name, shipping_method, shipping_cost, delivery_days,
-  shipping_zip_code, shipping_street, shipping_number, shipping_complement,
-  shipping_neighborhood, shipping_city, shipping_state,
-  email_confirmation_status, email_confirmation_sent_at, email_confirmation_error,
-  estimated_delivery_date,
-  order_items (
-    quantity, price_at_purchase, product_id, size_name, color_name,
-    products (name, product_images(url))
-  )
-`
+// Normaliza um registro de orders do PocketBase no formato Order usado pela UI.
+export const mapOrder = (rec: any): Order => {
+  const raw = typeof rec.raw === 'function' ? undefined : rec
+  const items: OrderItem[] = (raw?.items || []).map((it: any) => {
+    const e = it.expand?.product
+    const firstImage =
+      Array.isArray(e?.photos) && e.photos.length
+        ? `${pb.baseUrl}/api/files/${e.collectionId}/${e.id}/${e.photos[0]}`
+        : null
+    return {
+      id: it.id,
+      quantity: it.quantity ?? 0,
+      price_at_purchase: it.price_at_purchase ?? it.price ?? 0,
+      product_id: it.product || null,
+      product_name: e?.name || it.product_name || null,
+      product_image: firstImage,
+      size: it.size || null,
+      color: it.color || null,
+    }
+  })
+  return {
+    id: rec.id,
+    created: rec.created,
+    status: rec.status,
+    total_amount: rec.total_amount,
+    payment_method: rec.payment_method,
+    customer_name: rec.customer_name,
+    customer_email: rec.customer_email,
+    customer_phone: rec.customer_phone,
+    user: rec.user,
+    invoice_url: rec.invoice_url,
+    tracking_code: rec.tracking_code,
+    carrier_name: rec.carrier_name,
+    shipping_method: rec.shipping_method,
+    shipping_cost: rec.shipping_cost,
+    delivery_days: rec.delivery_days,
+    shipping_zip_code: rec.shipping_zip_code,
+    shipping_street: rec.shipping_street,
+    shipping_number: rec.shipping_number,
+    shipping_complement: rec.shipping_complement,
+    shipping_neighborhood: rec.shipping_neighborhood,
+    shipping_city: rec.shipping_city,
+    shipping_state: rec.shipping_state,
+    estimated_delivery_date: rec.estimated_delivery_date,
+    items,
+  }
+}
+
+const ORDER_SORT = '-created'
 
 export async function fetchAllOrders() {
-  const { data, error } = await supabase
-    .from('orders')
-    .select(ORDER_SELECT)
-    .order('created_at', { ascending: false })
-  return { data: data as unknown as Order[] | null, error }
+  try {
+    const recs = await pb.collection('orders').getFullList({
+      sort: ORDER_SORT,
+      expand: 'items.product',
+      requestKey: null,
+    })
+    return { data: recs.map(mapOrder) as unknown as Order[], error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function fetchUserOrders(userId: string) {
-  const { data, error } = await supabase
-    .from('orders')
-    .select(ORDER_SELECT)
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-  return { data: data as unknown as Order[] | null, error }
+  try {
+    const recs = await pb.collection('orders').getFullList({
+      sort: ORDER_SORT,
+      filter: pb.filter('user = {:uid}', { uid: userId }),
+      expand: 'items.product',
+      requestKey: null,
+    })
+    return { data: recs.map(mapOrder) as unknown as Order[], error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function updateOrderStatus(orderId: string, status: string) {
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ status })
-    .eq('id', orderId)
-    .select()
-  return { data, error }
+  try {
+    const rec = await pb.collection('orders').update(orderId, { status })
+    return { data: rec, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function updateOrderInvoice(orderId: string, invoiceUrl: string) {
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ invoice_url: invoiceUrl })
-    .eq('id', orderId)
-    .select()
-  return { data, error }
+  try {
+    const rec = await pb.collection('orders').update(orderId, { invoice_url: invoiceUrl })
+    return { data: rec, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function updateOrderTracking(
@@ -107,23 +154,30 @@ export async function updateOrderTracking(
   trackingCode: string,
   carrierName: string,
 ) {
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ tracking_code: trackingCode, carrier_name: carrierName })
-    .eq('id', orderId)
-    .select()
-  return { data, error }
+  try {
+    const rec = await pb.collection('orders').update(orderId, {
+      tracking_code: trackingCode,
+      carrier_name: carrierName,
+    })
+    return { data: rec, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function updateOrderEstimatedDelivery(orderId: string, estimatedDate: string | null) {
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ estimated_delivery_date: estimatedDate } as any)
-    .eq('id', orderId)
-    .select()
-  return { data, error }
+  try {
+    const rec = await pb
+      .collection('orders')
+      .update(orderId, { estimated_delivery_date: estimatedDate })
+    return { data: rec, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
+// Reenvio de e-mail do pedido: o envio agora é feito pelo hook server-side
+// (pocketbase/hooks/orders.js) através da rota /api/meyves/orders/{id}/resend-email.
 export async function resendOrderEmail(
   orderId: string,
   eventType:
@@ -136,12 +190,17 @@ export async function resendOrderEmail(
     estimatedDeliveryDate?: string
   },
 ) {
-  return await supabase.functions.invoke('process-order-notifications', {
-    body: {
-      order_id: orderId,
-      event_type: eventType,
-      new_status: options?.newStatus,
-      estimated_delivery_date: options?.estimatedDeliveryDate,
-    },
-  })
+  try {
+    const res = await pb.send(`/api/meyves/orders/${orderId}/resend-email`, {
+      method: 'POST',
+      body: {
+        event_type: eventType,
+        new_status: options?.newStatus,
+        estimated_delivery_date: options?.estimatedDeliveryDate,
+      },
+    })
+    return { data: res, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }

@@ -1,54 +1,65 @@
-import { supabase } from '@/lib/supabase/client'
-import type { Product } from './products'
+import pb from '@/lib/pocketbase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 export type Favorite = {
   id: string
   user_id: string
   product_id: string
   created_at: string
-  products: Product
+  product?: any
 }
 
-const PRODUCT_SELECT =
-  'id, slug, name, price, quantity, description, composition, measurements, is_promotion, is_featured, show_in_carousel, category, product_colors(id, name, hex_value, image_url), product_images(id, url, display_order)'
+const mapFavorite = (rec: any): Favorite => ({
+  id: rec.id,
+  user_id: rec.user,
+  product_id: rec.product,
+  created_at: rec.created,
+  product: rec.expand?.product || null,
+})
 
 export async function getFavorites(userId: string) {
-  const { data, error } = await supabase
-    .from('user_favorites')
-    .select(`*, products(${PRODUCT_SELECT})`)
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
+  try {
+    const recs = await pb.collection('favorites').getFullList({
+      filter: pb.filter('user = {:uid}', { uid: userId }),
+      expand: 'product',
+      sort: '-created',
+      requestKey: null,
+    })
+    return { data: recs.map(mapFavorite), error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
+}
 
-  if (error) throw error
-  return data as Favorite[]
+export async function getFavoriteIds(userId: string): Promise<string[]> {
+  const { data } = await getFavorites(userId)
+  return data ? data.map((f) => f.product_id) : []
 }
 
 export async function addFavorite(userId: string, productId: string) {
-  const { data, error } = await supabase
-    .from('user_favorites')
-    .insert([{ user_id: userId, product_id: productId }])
-
-  if (error) throw error
-  return data
+  try {
+    // idempotente: se já existe, apenas devolve
+    const existing = await pb.collection('favorites').getFullList({
+      filter: pb.filter('user = {:uid} && product = {:pid}', { uid: userId, pid: productId }),
+      requestKey: null,
+    })
+    if (existing.length) return { data: mapFavorite(existing[0]), error: null }
+    const rec = await pb.collection('favorites').create({ user: userId, product: productId })
+    return { data: mapFavorite(rec), error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
 }
 
 export async function removeFavorite(userId: string, productId: string) {
-  const { data, error } = await supabase
-    .from('user_favorites')
-    .delete()
-    .eq('user_id', userId)
-    .eq('product_id', productId)
-
-  if (error) throw error
-  return data
-}
-
-export async function getFavoriteIds(userId: string) {
-  const { data, error } = await supabase
-    .from('user_favorites')
-    .select('product_id')
-    .eq('user_id', userId)
-
-  if (error) throw error
-  return data.map((f) => f.product_id)
+  try {
+    const recs = await pb.collection('favorites').getFullList({
+      filter: pb.filter('user = {:uid} && product = {:pid}', { uid: userId, pid: productId }),
+      requestKey: null,
+    })
+    if (recs.length) await pb.collection('favorites').delete(recs[0].id)
+    return { error: null }
+  } catch (err) {
+    return { error: { message: getErrorMessage(err) } }
+  }
 }

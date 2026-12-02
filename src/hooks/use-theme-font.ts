@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
 
 const FONT_CACHE_KEY = 'theme_font_cache'
 const DEFAULT_FONT = 'Inter'
@@ -80,15 +80,13 @@ export function useThemeFont() {
     }
 
     // Fetch in background without blocking render
-    ;(supabase as any)
-      .from('site_settings')
-      .select('setting_value')
-      .eq('setting_key', 'main_font')
-      .single()
-      .then(({ data, error }: any) => {
-        if (!error && data?.setting_value && data.setting_value !== cached) {
-          setFont(data.setting_value)
-          applyThemeFont(data.setting_value)
+    pb.collection('site_settings')
+      .getFullList({ filter: pb.filter('key = {:k}', { k: 'main_font' }), requestKey: null })
+      .then((recs) => {
+        const value = recs[0]?.value
+        if (value && value !== cached) {
+          setFont(String(value))
+          applyThemeFont(String(value))
         }
       })
       .catch(() => {})
