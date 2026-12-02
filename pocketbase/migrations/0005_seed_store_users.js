@@ -40,7 +40,12 @@ migrate(
     // enviado pela tarefa, para garantir o seed mesmo sem env no runner.
     const clientEmail = $os.getenv('MEYVES_CLIENT_EMAIL') || 'matheusfcg250@gmail.com'
     const adminEmail = $os.getenv('MEYVES_ADMIN_EMAIL') || 'meyvesbr@gmail.com'
-    seedUser(clientEmail, $os.getenv('MEYVES_CLIENT_PASSWORD') || 'Teteu@250', 'customer', 'Matheus')
+    seedUser(
+      clientEmail,
+      $os.getenv('MEYVES_CLIENT_PASSWORD') || 'Teteu@250',
+      'customer',
+      'Matheus',
+    )
     seedUser(adminEmail, $os.getenv('MEYVES_ADMIN_PASSWORD') || 'Meyves@br', 'admin', 'Meyves')
   },
   (app) => {

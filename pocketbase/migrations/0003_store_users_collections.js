@@ -27,12 +27,22 @@ migrate(
       record.set('role', role)
       app.save(record)
     }
-    seedUser($os.getenv('MEYVES_CLIENT_EMAIL'), $os.getenv('MEYVES_CLIENT_PASSWORD'), 'customer', 'Matheus')
-    seedUser($os.getenv('MEYVES_ADMIN_EMAIL'), $os.getenv('MEYVES_ADMIN_PASSWORD'), 'admin', 'Meyves')
+    seedUser(
+      $os.getenv('MEYVES_CLIENT_EMAIL'),
+      $os.getenv('MEYVES_CLIENT_PASSWORD'),
+      'customer',
+      'Matheus',
+    )
+    seedUser(
+      $os.getenv('MEYVES_ADMIN_EMAIL'),
+      $os.getenv('MEYVES_ADMIN_PASSWORD'),
+      'admin',
+      'Meyves',
+    )
 
     // 1.1) Travar o campo role no autoatendimento: o usuário não pode se promover.
     const usersCol = app.findCollectionByNameOrId('_pb_users_auth_')
-    const lockedUpdate = "id = @request.auth.id && @request.body.role:changed = false"
+    const lockedUpdate = 'id = @request.auth.id && @request.body.role:changed = false'
     if (usersCol.updateRule !== lockedUpdate) {
       usersCol.updateRule = lockedUpdate
       app.save(usersCol)
@@ -147,9 +157,7 @@ migrate(
             { name: 'name', type: 'text', max: 200 },
             { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
           ],
-          indexes: [
-            'CREATE UNIQUE INDEX idx_newsletter_email ON newsletter_subscribers (email)',
-          ],
+          indexes: ['CREATE UNIQUE INDEX idx_newsletter_email ON newsletter_subscribers (email)'],
         }),
       )
     }

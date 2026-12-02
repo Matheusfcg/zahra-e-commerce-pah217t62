@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T14:58:10.175Z",
+  "generatedAt": "2026-12-02T18:44:17.535Z",
   "collections": [
     {
       "name": "users",
@@ -29,29 +29,21 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "customer",
-            "admin"
-          ]
+          "selectValues": ["customer", "admin"]
         }
       ],
       "indexes": [
@@ -123,19 +115,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "is_featured",
@@ -174,9 +161,7 @@
           "system": false
         }
       ],
-      "indexes": [
-        "CREATE UNIQUE INDEX idx_products_slug ON products (slug)"
-      ]
+      "indexes": ["CREATE UNIQUE INDEX idx_products_slug ON products (slug)"]
     },
     {
       "name": "product_variants",
@@ -219,19 +204,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
       "indexes": []
@@ -264,24 +244,17 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": [
-        "CREATE UNIQUE INDEX idx_site_settings_key ON site_settings (key)"
-      ]
+      "indexes": ["CREATE UNIQUE INDEX idx_site_settings_key ON site_settings (key)"]
     },
     {
       "name": "favorites",
@@ -313,14 +286,10 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         }
       ],
-      "indexes": [
-        "CREATE UNIQUE INDEX idx_fav_user_product ON favorites (user, product)"
-      ]
+      "indexes": ["CREATE UNIQUE INDEX idx_fav_user_product ON favorites (user, product)"]
     },
     {
       "name": "orders",
@@ -399,14 +368,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "pending",
-            "processing",
-            "paid",
-            "shipped",
-            "delivered",
-            "canceled"
-          ]
+          "selectValues": ["pending", "processing", "paid", "shipped", "delivered", "canceled"]
         },
         {
           "name": "invoice_url",
@@ -449,19 +411,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
       "indexes": []
@@ -494,14 +451,10 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         }
       ],
-      "indexes": [
-        "CREATE UNIQUE INDEX idx_newsletter_email ON newsletter_subscribers (email)"
-      ]
+      "indexes": ["CREATE UNIQUE INDEX idx_newsletter_email ON newsletter_subscribers (email)"]
     },
     {
       "name": "email_templates",
@@ -555,24 +508,17 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": [
-        "CREATE UNIQUE INDEX idx_email_templates_slug ON email_templates (slug)"
-      ]
+      "indexes": ["CREATE UNIQUE INDEX idx_email_templates_slug ON email_templates (slug)"]
     },
     {
       "name": "email_logs",
@@ -620,11 +566,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "pending",
-            "sent",
-            "failed"
-          ]
+          "selectValues": ["pending", "sent", "failed"]
         },
         {
           "name": "resend_id",
@@ -655,9 +597,7 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         }
       ],
       "indexes": []
