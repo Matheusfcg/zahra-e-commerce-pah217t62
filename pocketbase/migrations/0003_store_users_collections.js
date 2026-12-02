@@ -1,14 +1,21 @@
 /// <reference path="../pb_data/types.d.ts" />
+// 0003 — Usuários (cliente + admin) e coleções da loja: favorites, orders,
+// newsletter_subscribers, email_templates, email_logs.
+// Idempotente: seeds só criam registros que ainda não existem.
 migrate(
   (app) => {
     const adminWrite = "@request.auth.id != '' && @request.auth.role = 'admin'"
 
-    // 1) Usuários cliente e admin (idempotente, senhas via env)
-    const seed = (email, password, role, name) => {
-      if (!email || !password) return
+    // 1) Usuários cliente e admin (senhas via env MEYVES_*; nunca no código)
+    const seedUser = (email, password, role, name) => {
+      if (!email || !password) {
+        console.warn('meyves_0003: env de usuário ausente, seed ignorado para ' + (email || role))
+        return
+      }
       try {
         const existing = app.findAuthRecordByEmail('_pb_users_auth_', email)
         existing.set('role', role)
+        existing.setVerified(true)
         app.save(existing)
         return
       } catch (_) {}
@@ -20,106 +27,113 @@ migrate(
       record.set('role', role)
       app.save(record)
     }
-    seed(
-      $os.getenv('MEYVES_CLIENT_EMAIL'),
-      $os.getenv('MEYVES_CLIENT_PASSWORD'),
-      'customer',
-      'Matheus',
-    )
-    seed($os.getenv('MEYVES_ADMIN_EMAIL'), $os.getenv('MEYVES_ADMIN_PASSWORD'), 'admin', 'Meyve')
+    seedUser($os.getenv('MEYVES_CLIENT_EMAIL'), $os.getenv('MEYVES_CLIENT_PASSWORD'), 'customer', 'Matheus')
+    seedUser($os.getenv('MEYVES_ADMIN_EMAIL'), $os.getenv('MEYVES_ADMIN_PASSWORD'), 'admin', 'Meyves')
 
-    const ensure = (name, build) => {
-      try {
-        app.findCollectionByNameOrId(name)
-      } catch (_) {
-        app.save(build(name))
-      }
+    // 1.1) Travar o campo role no autoatendimento: o usuário não pode se promover.
+    const usersCol = app.findCollectionByNameOrId('_pb_users_auth_')
+    const lockedUpdate = "id = @request.auth.id && @request.body.role:changed = false"
+    if (usersCol.updateRule !== lockedUpdate) {
+      usersCol.updateRule = lockedUpdate
+      app.save(usersCol)
     }
 
     // 2) Favoritos
-    ensure('favorites', () => {
+    try {
+      app.findCollectionByNameOrId('favorites')
+    } catch (_) {
       const users = app.findCollectionByNameOrId('_pb_users_auth_')
       const products = app.findCollectionByNameOrId('products')
-      return new Collection({
-        name: 'favorites',
-        type: 'base',
-        listRule: "@request.auth.id != '' && user = @request.auth.id",
-        viewRule: "@request.auth.id != '' && user = @request.auth.id",
-        createRule: "@request.auth.id != '' && @request.body.user = @request.auth.id",
-        deleteRule: "@request.auth.id != '' && user = @request.auth.id",
-        updateRule: null,
-        fields: [
-          {
-            name: 'user',
-            type: 'relation',
-            required: true,
-            collectionId: users.id,
-            maxSelect: 1,
-            cascadeDelete: true,
-          },
-          {
-            name: 'product',
-            type: 'relation',
-            required: true,
-            collectionId: products.id,
-            maxSelect: 1,
-            cascadeDelete: true,
-          },
-          { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
-        ],
-        indexes: ['CREATE UNIQUE INDEX idx_fav_user_product ON favorites (user, product)'],
-      })
-    })
+      app.save(
+        new Collection({
+          name: 'favorites',
+          type: 'base',
+          listRule: "@request.auth.id != '' && user = @request.auth.id",
+          viewRule: "@request.auth.id != '' && user = @request.auth.id",
+          createRule: "@request.auth.id != '' && @request.body.user = @request.auth.id",
+          deleteRule: "@request.auth.id != '' && user = @request.auth.id",
+          updateRule: null,
+          fields: [
+            {
+              name: 'user',
+              type: 'relation',
+              required: true,
+              collectionId: users.id,
+              maxSelect: 1,
+              cascadeDelete: true,
+            },
+            {
+              name: 'product',
+              type: 'relation',
+              required: true,
+              collectionId: products.id,
+              maxSelect: 1,
+              cascadeDelete: true,
+            },
+            { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
+          ],
+          indexes: ['CREATE UNIQUE INDEX idx_fav_user_product ON favorites (user, product)'],
+        }),
+      )
+    }
 
-    // 3) Pedidos (itens embutidos em JSON para manter paridade com o schema anterior)
-    ensure('orders', () => {
+    // 3) Pedidos — campos alinhados com src/services/orders.ts (itens embutidos em JSON)
+    try {
+      app.findCollectionByNameOrId('orders')
+    } catch (_) {
       const users = app.findCollectionByNameOrId('_pb_users_auth_')
-      return new Collection({
-        name: 'orders',
-        type: 'base',
-        listRule: "@request.auth.id != '' && user = @request.auth.id",
-        viewRule:
-          "@request.auth.id != '' && (user = @request.auth.id || @request.auth.role = 'admin')",
-        createRule: "@request.auth.id != ''",
-        updateRule: adminWrite,
-        deleteRule: null,
-        fields: [
-          {
-            name: 'user',
-            type: 'relation',
-            required: false,
-            collectionId: users.id,
-            maxSelect: 1,
-            cascadeDelete: false,
-          },
-          { name: 'customer_name', type: 'text', max: 200 },
-          { name: 'customer_email', type: 'text', max: 200 },
-          { name: 'customer_phone', type: 'text', max: 40 },
-          { name: 'shipping_address', type: 'json', maxSize: 20000 },
-          { name: 'items', type: 'json', maxSize: 200000 },
-          { name: 'subtotal', type: 'number' },
-          { name: 'shipping_cost', type: 'number' },
-          { name: 'total', type: 'number' },
-          { name: 'payment_method', type: 'text', max: 30 },
-          {
-            name: 'status',
-            type: 'select',
-            values: ['pending', 'paid', 'shipped', 'delivered', 'canceled'],
-            maxSelect: 1,
-          },
-          { name: 'invoice_number', type: 'text', max: 100 },
-          { name: 'tracking_code', type: 'text', max: 100 },
-          { name: 'estimated_delivery', type: 'text', max: 60 },
-          { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
-          { name: 'updated', type: 'autodate', onCreate: true, onUpdate: true },
-        ],
-      })
-    })
+      app.save(
+        new Collection({
+          name: 'orders',
+          type: 'base',
+          listRule: "@request.auth.id != '' && user = @request.auth.id",
+          viewRule:
+            "@request.auth.id != '' && (user = @request.auth.id || @request.auth.role = 'admin')",
+          createRule: "@request.auth.id != ''",
+          updateRule: adminWrite,
+          deleteRule: null,
+          fields: [
+            {
+              name: 'user',
+              type: 'relation',
+              required: false,
+              collectionId: users.id,
+              maxSelect: 1,
+              cascadeDelete: false,
+            },
+            { name: 'customer_name', type: 'text', max: 200 },
+            { name: 'customer_email', type: 'text', max: 200 },
+            { name: 'customer_phone', type: 'text', max: 40 },
+            { name: 'shipping_address', type: 'json', maxSize: 20000 },
+            { name: 'items', type: 'json', maxSize: 200000 },
+            { name: 'subtotal', type: 'number' },
+            { name: 'shipping_cost', type: 'number' },
+            { name: 'total_amount', type: 'number' },
+            { name: 'payment_method', type: 'text', max: 30 },
+            {
+              name: 'status',
+              type: 'select',
+              values: ['pending', 'processing', 'paid', 'shipped', 'delivered', 'canceled'],
+              maxSelect: 1,
+            },
+            { name: 'invoice_url', type: 'text', max: 300 },
+            { name: 'tracking_code', type: 'text', max: 100 },
+            { name: 'carrier_name', type: 'text', max: 120 },
+            { name: 'shipping_method', type: 'text', max: 120 },
+            { name: 'delivery_days', type: 'number' },
+            { name: 'estimated_delivery_date', type: 'text', max: 60 },
+            { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
+            { name: 'updated', type: 'autodate', onCreate: true, onUpdate: true },
+          ],
+        }),
+      )
+    }
 
-    // 4) Newsletter
-    ensure(
-      'newsletter_subscribers',
-      () =>
+    // 4) Newsletter — alinhada com src/services/newsletter.ts
+    try {
+      app.findCollectionByNameOrId('newsletter_subscribers')
+    } catch (_) {
+      app.save(
         new Collection({
           name: 'newsletter_subscribers',
           type: 'base',
@@ -130,16 +144,21 @@ migrate(
           deleteRule: adminWrite,
           fields: [
             { name: 'email', type: 'email', required: true },
+            { name: 'name', type: 'text', max: 200 },
             { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
           ],
-          indexes: ['CREATE UNIQUE INDEX idx_newsletter_email ON newsletter_subscribers (email)'],
+          indexes: [
+            'CREATE UNIQUE INDEX idx_newsletter_email ON newsletter_subscribers (email)',
+          ],
         }),
-    )
+      )
+    }
 
-    // 5) Modelos de e-mail (cabeçalho editável: nome "Meyve" sem S, subtítulo removível)
-    ensure(
-      'email_templates',
-      () =>
+    // 5) Modelos de e-mail — campos alinhados com src/services/emailTemplates.ts
+    try {
+      app.findCollectionByNameOrId('email_templates')
+    } catch (_) {
+      app.save(
         new Collection({
           name: 'email_templates',
           type: 'base',
@@ -149,43 +168,57 @@ migrate(
           updateRule: adminWrite,
           deleteRule: adminWrite,
           fields: [
-            { name: 'key', type: 'text', required: true, max: 100 },
+            { name: 'slug', type: 'text', required: true, max: 100 },
             { name: 'name', type: 'text', max: 200 },
             { name: 'subject', type: 'text', max: 300 },
-            { name: 'html', type: 'text', maxSize: 200000 },
-            { name: 'header_name', type: 'text', max: 100 },
-            { name: 'header_subtitle', type: 'text', max: 200 },
+            { name: 'body_html', type: 'text', maxSize: 200000 },
+            { name: 'allowed_variables', type: 'json', maxSize: 20000 },
+            { name: 'description', type: 'text', max: 500 },
             { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
             { name: 'updated', type: 'autodate', onCreate: true, onUpdate: true },
           ],
-          indexes: ['CREATE UNIQUE INDEX idx_email_templates_key ON email_templates (key)'],
+          indexes: ['CREATE UNIQUE INDEX idx_email_templates_slug ON email_templates (slug)'],
         }),
-    )
+      )
+    }
 
-    // 6) Logs de e-mail
-    ensure(
-      'email_logs',
-      () =>
+    // 6) Logs de e-mail — campos alinhados com fetchRecentEmailLogs
+    try {
+      app.findCollectionByNameOrId('email_logs')
+    } catch (_) {
+      app.save(
         new Collection({
           name: 'email_logs',
           type: 'base',
           listRule: adminWrite,
           viewRule: adminWrite,
-          createRule: "@request.auth.id != '' && @request.auth.role = 'admin'",
-          updateRule: null,
-          deleteRule: null,
+          createRule: adminWrite,
+          updateRule: adminWrite,
+          deleteRule: adminWrite,
           fields: [
-            { name: 'template_key', type: 'text', max: 100 },
-            { name: 'to_email', type: 'text', max: 200 },
+            { name: 'template_slug', type: 'text', max: 100 },
+            { name: 'recipient_email', type: 'text', max: 200 },
+            { name: 'recipient_name', type: 'text', max: 200 },
             { name: 'subject', type: 'text', max: 300 },
-            { name: 'status', type: 'select', values: ['pending', 'sent', 'failed'], maxSelect: 1 },
-            { name: 'error', type: 'text', maxSize: 5000 },
+            { name: 'from_address', type: 'text', max: 200 },
+            {
+              name: 'status',
+              type: 'select',
+              values: ['pending', 'sent', 'failed'],
+              maxSelect: 1,
+            },
+            { name: 'resend_id', type: 'text', max: 200 },
+            { name: 'error_message', type: 'text', maxSize: 5000 },
+            { name: 'attempts', type: 'number', onlyInt: true },
+            { name: 'metadata', type: 'json', maxSize: 20000 },
             { name: 'created', type: 'autodate', onCreate: true, onUpdate: false },
           ],
         }),
-    )
+      )
+    }
 
-    // 7) Seed dos 9 modelos de e-mail (placeholders — copy final migrada depois do Supabase)
+    // 7) Seed idempotente dos 9 modelos de e-mail (placeholders — copy final do
+    // Supabase será migrada em rodada futura)
     const defaults = [
       ['order_confirmation', 'Confirmação de Pedido', 'Pedido confirmado'],
       ['order_shipped', 'Pedido Enviado', 'Seu pedido foi enviado'],
@@ -197,17 +230,18 @@ migrate(
       ['password_reset', 'Recuperação de Senha', 'Redefinição de senha'],
       ['test', 'E-mail de Teste', 'Teste de envio'],
     ]
-    for (const [key, name, subject] of defaults) {
+    const templatesCol = app.findCollectionByNameOrId('email_templates')
+    for (const [slug, name, subject] of defaults) {
       try {
-        app.findFirstRecordByFilter('email_templates', "key = '" + key + "'")
+        app.findFirstRecordByFilter('email_templates', "slug = '" + slug + "'")
       } catch (_) {
-        const rec = new Record(app.findCollectionByNameOrId('email_templates'))
-        rec.set('key', key)
+        const rec = new Record(templatesCol)
+        rec.set('slug', slug)
         rec.set('name', name)
         rec.set('subject', subject)
-        rec.set('header_name', 'Meyve')
-        rec.set('header_subtitle', '')
-        rec.set('html', '<html><body><h1>{{header_name}}</h1><p>' + subject + '</p></body></html>')
+        rec.set('body_html', '<html><body><h1>Meyve</h1><p>' + subject + '</p></body></html>')
+        rec.set('allowed_variables', ['cliente_nome', 'pedido_id', 'pedido_total'])
+        rec.set('description', '')
         app.save(rec)
       }
     }
