@@ -104,6 +104,18 @@ export const mapOrder = (rec: any): Order => {
 
 const ORDER_SORT = '-created'
 
+export async function fetchOrder(orderId: string) {
+  try {
+    const rec = await pb.collection('orders').getOne(orderId, {
+      expand: 'items.product',
+      requestKey: null,
+    })
+    return { data: mapOrder(rec) as unknown as Order, error: null }
+  } catch (err) {
+    return { data: null, error: { message: getErrorMessage(err) } }
+  }
+}
+
 export async function fetchAllOrders() {
   try {
     const recs = await pb.collection('orders').getFullList({

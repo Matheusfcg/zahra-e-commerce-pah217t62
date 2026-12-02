@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '@/lib/supabase/client'
 import {
   ORDER_STATUSES,
   getStatusLabel,
   fetchAllOrders,
+  fetchOrder,
   updateOrderStatus,
   updateOrderInvoice,
   updateOrderTracking,
@@ -104,18 +104,15 @@ export function AdminOrders() {
     loadOrders()
   }, [loadOrders])
 
+  // Recarrega periodicamente (o realtime do Supabase foi removido na migração
+  // para o PocketBase; a lista também é recarregada após cada ação).
   useEffect(() => {
-    const channel = supabase
-      .channel('admin-orders-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
-        fetchAllOrders().then(({ data }) => {
-          if (data) setOrders(data)
-        })
+    const interval = setInterval(() => {
+      fetchAllOrders().then(({ data }) => {
+        if (data) setOrders(data)
       })
-      .subscribe()
-    return () => {
-      supabase.removeChannel(channel)
-    }
+    }, 30000)
+    return () => clearInterval(interval)
   }, [])
 
   const handleStatusChange = async (orderId: string, status: string) => {
@@ -247,12 +244,8 @@ export function AdminOrders() {
         )
         await loadOrders()
         if (selectedOrder?.id === orderId) {
-          const { data: refreshed } = await supabase
-            .from('orders')
-            .select('*')
-            .eq('id', orderId)
-            .single()
-          if (refreshed) {
+          const { data: refreshed, error: refreshError } = await fetchOrder(orderId)
+          if (refreshed && !refreshError) {
             setSelectedOrder((prev) => (prev ? { ...prev, ...refreshed } : null))
           }
         }
