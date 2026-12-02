@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T13:49:14.700Z",
+  "generatedAt": "2026-12-02T13:59:43.001Z",
   "collections": [
     {
       "name": "users",
@@ -29,21 +29,29 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["customer", "admin"]
+          "selectValues": [
+            "customer",
+            "admin"
+          ]
         }
       ],
       "indexes": [
@@ -115,17 +123,60 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
+        },
+        {
+          "name": "is_featured",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "show_in_carousel",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "is_promotion",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "composition",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "measurements",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "photos",
+          "type": "file",
+          "required": false,
+          "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_products_slug ON products (slug)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_products_slug ON products (slug)"
+      ]
     },
     {
       "name": "product_variants",
@@ -168,14 +219,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": []
@@ -208,17 +264,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_site_settings_key ON site_settings (key)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_site_settings_key ON site_settings (key)"
+      ]
     }
   ]
 }
