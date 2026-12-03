@@ -11,8 +11,14 @@ routerAdd('GET', '/backend/v1/meyves/migrate-product-photos', (e) => {
   const info = e.requestInfo()
   const token = $os.getenv('MEYVES_MIGRATION_TOKEN') || ''
   if (!token || info.query['token'] !== token) {
+    console.error(
+      'migrate-product-photos: 403 — token_len=' +
+        token.length +
+        ', expected_len configurada no env',
+    )
     return e.json(403, { error: 'Token inválido ou não configurado' })
   }
+  console.log('migrate-product-photos: token OK, dryrun=' + (info.query['dryrun'] === '1'))
 
   const SUPABASE_URL = 'https://onfkaptmtujiihiunsnu.supabase.co'
   const SUPABASE_KEY = 'sb_publishable_krxgyxMeIpivXVt2uhswkQ_WqXZg-R7'
