@@ -4,6 +4,8 @@ import { ChevronRight, Lock, Copy, Loader2 } from 'lucide-react'
 import { useCart } from '@/contexts/CartContext'
 import { useAuth } from '@/hooks/use-auth'
 import { useCepLookup } from '@/hooks/use-cep-lookup'
+import { resendOrderEmail } from '@/services/orders'
+import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -25,7 +27,7 @@ import {
 
 const Checkout = () => {
   const { items, subtotal, clearCart } = useCart()
-  const { session } = useAuth()
+  const { user } = useAuth()
 
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [cep, setCep] = useState('')
@@ -51,18 +53,6 @@ const Checkout = () => {
   })
   const [createdOrderId, setCreatedOrderId] = useState<string | null>(null)
   const [pixError, setPixError] = useState(false)
-  const [profile, setProfile] = useState<{
-    full_name: string | null
-    document_number: string | null
-    phone: string | null
-    zip_code: string | null
-    street: string | null
-    number: string | null
-    complement: string | null
-    neighborhood: string | null
-    city: string | null
-    state: string | null
-  } | null>(null)
   const [addressStreet, setAddressStreet] = useState('')
   const [addressNumber, setAddressNumber] = useState('')
   const [addressComplement, setAddressComplement] = useState('')
@@ -73,13 +63,11 @@ const Checkout = () => {
   const userEmail = session?.user?.email
   const userId = session?.user?.id
   const displayEmail = userEmail || guestEmail || 'Convidado'
-
+=======
+  const userEmail = user?.email
+  const userId = user?.id
+  const displayEmail = userEmail || guestEmail || ''
   const imagesMap = useCartProductImages(items)
-
-  useEffect(() => {
-    if (userId) {
-      supabase
-        .from('user_profiles')
         .select(
           'full_name, document_number, phone, zip_code, street, number, complement, neighborhood, city, state',
         )
