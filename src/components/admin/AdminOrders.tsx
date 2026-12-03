@@ -73,7 +73,6 @@ export function AdminOrders() {
   const [isLoading, setIsLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [filterStatus, setFilterStatus] = useState('all')
-  const [filterEmailStatus, setFilterEmailStatus] = useState('all')
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [invoiceUrl, setInvoiceUrl] = useState('')
@@ -104,8 +103,8 @@ export function AdminOrders() {
     loadOrders()
   }, [loadOrders])
 
-  // Recarrega periodicamente (o realtime do Supabase foi removido na migração
-  // para o PocketBase; a lista também é recarregada após cada ação).
+  // Recarrega periodicamente (sem realtime; a lista também é recarregada após
+  // cada ação).
   useEffect(() => {
     const interval = setInterval(() => {
       fetchAllOrders().then(({ data }) => {
@@ -121,11 +120,11 @@ export function AdminOrders() {
     if (error) {
       toast.error('Erro ao atualizar status do pedido')
     } else {
-      toast.success('Status do pedido atualizado! Notificação de e-mail enviada.')
+      toast.success('Status do pedido atualizado!')
       setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)))
       if (selectedOrder?.id === orderId) setSelectedOrder({ ...selectedOrder, status })
 
-      // Also trigger status update email
+      // Dispara a notificação de mudança de status ao cliente
       resendOrderEmail(orderId, 'status_changed', {
         newStatus: status,
       })
@@ -183,7 +182,7 @@ export function AdminOrders() {
         ),
       )
       setSelectedOrder({ ...selectedOrder, tracking_code: trackingCode, carrier_name: carrierName })
-      // If tracking code is populated, optionally notify client if order is already shipped or update status to shipped
+      // Notifica o cliente quando o pedido parte para envio
       if (trackingCode && selectedOrder.status === 'shipped') {
         resendOrderEmail(selectedOrder.id, 'status_changed', { newStatus: 'shipped' })
           .then(() => loadOrders())
@@ -212,7 +211,6 @@ export function AdminOrders() {
         ),
       )
       setSelectedOrder({ ...selectedOrder, estimated_delivery_date: estimatedDeliveryDate || null })
-      // Trigger status/estimate notification if updated
       resendOrderEmail(selectedOrder.id, 'status_changed', {
         estimatedDeliveryDate: estimatedDeliveryDate || undefined,
       })
@@ -257,52 +255,11 @@ export function AdminOrders() {
     }
   }
 
-  const filtered = orders.filter((o) => {
-    const matchStatus = filterStatus === 'all' || o.status === filterStatus
-    const emailStatus = o.email_confirmation_status || 'pending'
-    const matchEmail = filterEmailStatus === 'all' || emailStatus === filterEmailStatus
-    return matchStatus && matchEmail
-  })
-
-  const renderEmailStatusBadge = (order: Order) => {
-    const status = order.email_confirmation_status || 'pending'
-    if (status === 'sent') {
-      return (
-        <Badge
-          variant="outline"
-          className="bg-emerald-50 text-emerald-700 border-emerald-200 flex items-center gap-1.5 font-normal"
-        >
-          <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-          Enviado
-        </Badge>
-      )
-    }
-    if (status === 'error') {
-      return (
-        <Badge
-          variant="outline"
-          className="bg-rose-50 text-rose-700 border-rose-200 flex items-center gap-1.5 font-normal"
-          title={order.email_confirmation_error || 'Erro no envio'}
-        >
-          <AlertCircle className="h-3 w-3 text-rose-600" />
-          Erro
-        </Badge>
-      )
-    }
-    return (
-      <Badge
-        variant="outline"
-        className="bg-amber-50 text-amber-700 border-amber-200 flex items-center gap-1.5 font-normal"
-      >
-        <Clock className="h-3 w-3 text-amber-600" />
-        Pendente
-      </Badge>
-    )
-  }
+  const filtered = orders.filter((o) => filterStatus === 'all' || o.status === filterStatus)
 
   return (
     <div className="space-y-6">
-      {/* Filters Toolbar */}
+      {/* Filtros */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div>
@@ -323,23 +280,6 @@ export function AdminOrders() {
               </SelectContent>
             </Select>
           </div>
-
-          <div>
-            <Label className="text-xs text-muted-foreground uppercase tracking-wider mb-1 block">
-              Status do E-mail
-            </Label>
-            <Select value={filterEmailStatus} onValueChange={setFilterEmailStatus}>
-              <SelectTrigger className="w-44 h-10">
-                <SelectValue placeholder="Status do e-mail" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos os e-mails</SelectItem>
-                <SelectItem value="sent">Enviado</SelectItem>
-                <SelectItem value="pending">Pendente</SelectItem>
-                <SelectItem value="error">Erro</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
         </div>
 
         <div className="flex items-center gap-3 self-end sm:self-auto">
@@ -353,7 +293,7 @@ export function AdminOrders() {
         </div>
       </div>
 
-      {/* 1. STATE: LOADING */}
+      {/* 1. CARREGANDO */}
       {isLoading && (
         <div className="space-y-3 p-4 border rounded-md bg-card">
           <div className="space-y-2">
@@ -367,7 +307,6 @@ export function AdminOrders() {
                 <Skeleton className="h-4 w-28" />
                 <Skeleton className="h-4 w-20" />
                 <Skeleton className="h-6 w-24 rounded-full" />
-                <Skeleton className="h-6 w-24 rounded-full" />
                 <Skeleton className="h-8 w-16" />
               </div>
             ))}
@@ -375,7 +314,7 @@ export function AdminOrders() {
         </div>
       )}
 
-      {/* 2. STATE: ERROR */}
+      {/* 2. ERRO */}
       {!isLoading && fetchError && (
         <div className="text-center py-16 px-4 border border-rose-200 rounded-lg bg-rose-50/50 space-y-4">
           <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
@@ -393,7 +332,7 @@ export function AdminOrders() {
         </div>
       )}
 
-      {/* 3. STATE: EMPTY */}
+      {/* 3. VAZIO */}
       {!isLoading && !fetchError && filtered.length === 0 && (
         <div className="text-center py-16 px-4 border border-dashed rounded-lg bg-muted/20 space-y-3">
           <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
@@ -401,26 +340,19 @@ export function AdminOrders() {
           </div>
           <h3 className="font-serif text-lg text-[#2D0B0B]">Nenhum pedido encontrado</h3>
           <p className="text-sm text-muted-foreground max-w-sm mx-auto">
-            {filterStatus !== 'all' || filterEmailStatus !== 'all'
-              ? 'Nenhum pedido corresponde aos filtros aplicados. Tente ajustar os filtros.'
-              : 'Assim que os clientes realizarem compras no site, elas aparecerão listadas aqui em tempo real.'}
+            {filterStatus !== 'all'
+              ? 'Nenhum pedido corresponde ao filtro aplicado. Tente ajustá-lo.'
+              : 'Assim que os clientes realizarem compras no site, elas aparecerão listadas aqui.'}
           </p>
-          {(filterStatus !== 'all' || filterEmailStatus !== 'all') && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setFilterStatus('all')
-                setFilterEmailStatus('all')
-              }}
-            >
+          {filterStatus !== 'all' && (
+            <Button variant="outline" size="sm" onClick={() => setFilterStatus('all')}>
               Limpar filtros
             </Button>
           )}
         </div>
       )}
 
-      {/* 4. STATE: SUCCESS / DATA TABLE */}
+      {/* 4. TABELA DE PEDIDOS */}
       {!isLoading && !fetchError && filtered.length > 0 && (
         <div className="rounded-md border bg-card overflow-x-auto shadow-sm">
           <Table>
@@ -431,7 +363,7 @@ export function AdminOrders() {
                 <TableHead>Data da Compra</TableHead>
                 <TableHead>Total</TableHead>
                 <TableHead>Status do Pedido</TableHead>
-                <TableHead>E-mail Agradecimento</TableHead>
+                <TableHead>Confirmação por E-mail</TableHead>
                 <TableHead className="text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
@@ -448,7 +380,7 @@ export function AdminOrders() {
                     <div className="text-xs text-muted-foreground">{o.customer_email}</div>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {o.created_at ? formatDate(o.created_at) : '—'}
+                    {o.created ? formatDate(o.created) : '—'}
                   </TableCell>
                   <TableCell className="font-semibold text-sm">
                     R$ {Number(o.total_amount).toFixed(2).replace('.', ',')}
@@ -472,23 +404,21 @@ export function AdminOrders() {
                     </Select>
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-2">
-                      {renderEmailStatusBadge(o)}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-[#2D0B0B]"
-                        title="Reenviar e-mail de confirmação"
-                        disabled={resendingEmailId === o.id}
-                        onClick={() => handleResendEmail(o.id, 'order_created')}
-                      >
-                        {resendingEmailId === o.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3.5 w-3.5" />
-                        )}
-                      </Button>
-                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-[#2D0B0B]"
+                      title="Reenviar e-mail de confirmação"
+                      disabled={resendingEmailId === o.id}
+                      onClick={() => handleResendEmail(o.id, 'order_created')}
+                    >
+                      {resendingEmailId === o.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      Reenviar
+                    </Button>
                   </TableCell>
                   <TableCell className="text-right">
                     <Button
@@ -508,7 +438,7 @@ export function AdminOrders() {
         </div>
       )}
 
-      {/* Order Details Modal */}
+      {/* Modal de detalhes do pedido */}
       <Dialog open={!!selectedOrder} onOpenChange={(open) => !open && setSelectedOrder(null)}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -518,7 +448,7 @@ export function AdminOrders() {
           </DialogHeader>
           {selectedOrder && (
             <div className="space-y-6">
-              {/* Customer and Order metadata */}
+              {/* Dados do cliente e do pedido */}
               <div className="grid grid-cols-2 gap-4 text-sm bg-muted/20 p-4 rounded-md border">
                 <div>
                   <span className="text-muted-foreground block text-xs uppercase tracking-wider">
@@ -553,7 +483,7 @@ export function AdminOrders() {
                     Data da Compra
                   </span>
                   <span className="font-medium">
-                    {selectedOrder.created_at ? formatDate(selectedOrder.created_at) : '—'}
+                    {selectedOrder.created ? formatDate(selectedOrder.created) : '—'}
                   </span>
                 </div>
                 <div>
@@ -566,7 +496,7 @@ export function AdminOrders() {
                 </div>
               </div>
 
-              {/* Status and Email Status */}
+              {/* Status e ações de e-mail */}
               <div className="p-4 border rounded-md space-y-3 bg-[#fdfbf7]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -575,70 +505,45 @@ export function AdminOrders() {
                       {getStatusLabel(selectedOrder.status)}
                     </Badge>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-muted-foreground">Status do E-mail:</span>
-                    {renderEmailStatusBadge(selectedOrder)}
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-2 text-xs"
+                      disabled={resendingEmailId === selectedOrder.id}
+                      onClick={() => handleResendEmail(selectedOrder.id, 'order_created')}
+                    >
+                      {resendingEmailId === selectedOrder.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Mail className="h-3.5 w-3.5" />
+                      )}
+                      Reenviar Confirmação
+                    </Button>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-2 text-xs"
+                      disabled={resendingEmailId === selectedOrder.id}
+                      onClick={() => handleResendEmail(selectedOrder.id, 'status_changed')}
+                    >
+                      {resendingEmailId === selectedOrder.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      Reenviar Atualização de Status
+                    </Button>
                   </div>
                 </div>
-
-                {selectedOrder.email_confirmation_sent_at && (
-                  <p className="text-xs text-muted-foreground">
-                    Último envio com sucesso em:{' '}
-                    {formatDate(selectedOrder.email_confirmation_sent_at)}
-                  </p>
-                )}
-
-                {selectedOrder.email_confirmation_status === 'error' &&
-                  selectedOrder.email_confirmation_error && (
-                    <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-xs text-rose-700">
-                      <span className="font-semibold block mb-0.5">
-                        Detalhe do erro no disparo:
-                      </span>
-                      <p className="break-words font-mono text-[11px]">
-                        {selectedOrder.email_confirmation_error}
-                      </p>
-                    </div>
-                  )}
-
-                {selectedOrder.email_confirmation_status === 'sent' && (
-                  <div className="p-2 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                    E-mail transacional entregue ao serviço de envio (Resend) com sucesso!
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#f0ede8]">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-2 text-xs"
-                    disabled={resendingEmailId === selectedOrder.id}
-                    onClick={() => handleResendEmail(selectedOrder.id, 'order_created')}
-                  >
-                    {resendingEmailId === selectedOrder.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Mail className="h-3.5 w-3.5" />
-                    )}
-                    Reenviar Confirmação
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-2 text-xs"
-                    disabled={resendingEmailId === selectedOrder.id}
-                    onClick={() => handleResendEmail(selectedOrder.id, 'status_changed')}
-                  >
-                    {resendingEmailId === selectedOrder.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Send className="h-3.5 w-3.5" />
-                    )}
-                    Reenviar Atualização de Status
-                  </Button>
-                </div>
+                <p className="text-xs text-muted-foreground">
+                  A confirmação é enviada automaticamente quando o pedido é criado. Use os botões
+                  acima para reenviar em caso de falha reportada pelo cliente.
+                </p>
               </div>
 
-              {/* Estimated Delivery Date */}
+              {/* Data estimada de entrega */}
               <div className="space-y-2 p-4 border rounded-md">
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-[#2D0B0B]" />
@@ -670,7 +575,7 @@ export function AdminOrders() {
                 </p>
               </div>
 
-              {/* Invoice Section */}
+              {/* Nota fiscal */}
               <div className="space-y-2 p-4 border rounded-md">
                 <Label className="text-sm font-semibold">Nota Fiscal Eletrônica (URL)</Label>
                 <div className="flex gap-2">
@@ -702,7 +607,7 @@ export function AdminOrders() {
                 )}
               </div>
 
-              {/* Tracking Information */}
+              {/* Rastreamento */}
               <div className="space-y-2 p-4 border rounded-md">
                 <Label className="text-sm font-semibold">Rastreamento de Envio</Label>
                 <div className="grid grid-cols-2 gap-2">
@@ -726,7 +631,7 @@ export function AdminOrders() {
                 </Button>
               </div>
 
-              {/* Shipping Address */}
+              {/* Endereço de entrega */}
               {(selectedOrder.shipping_zip_code || selectedOrder.shipping_street) && (
                 <div>
                   <h4 className="text-sm font-semibold mb-2 uppercase tracking-wide flex items-center gap-1.5">
@@ -752,36 +657,38 @@ export function AdminOrders() {
                 </div>
               )}
 
-              {/* Items List */}
+              {/* Itens do pedido (JSON `items` via mapOrder) */}
               <div>
                 <h4 className="text-sm font-semibold mb-2 uppercase tracking-wide">
-                  Itens Comprados ({selectedOrder.order_items?.length || 0})
+                  Itens Comprados ({selectedOrder.items?.length || 0})
                 </h4>
                 <div className="space-y-3 border rounded-md p-3 divide-y">
-                  {selectedOrder.order_items?.map((item, i) => (
+                  {selectedOrder.items?.map((item, i) => (
                     <div key={i} className="flex gap-3 items-center pt-3 first:pt-0">
                       <div className="w-12 h-14 bg-muted rounded overflow-hidden shrink-0 border">
-                        {item.products?.product_images?.[0]?.url && (
+                        {item.product_image && (
                           <img
-                            src={item.products.product_images[0].url}
-                            alt=""
+                            src={item.product_image}
+                            alt={item.product_name || 'Produto'}
                             className="w-full h-full object-cover"
+                            width={48}
+                            height={56}
                           />
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium truncate text-[#2D0B0B]">
-                          {item.products?.name || 'Produto Meyves'}
+                          {item.product_name || 'Produto Meyves'}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Qtd: {item.quantity}
-                          {item.size_name ? ` | Tam: ${item.size_name}` : ''}
-                          {item.color_name ? ` | Cor: ${item.color_name}` : ''}
+                          {item.size ? ` | Tam: ${item.size}` : ''}
+                          {item.color ? ` | Cor: ${item.color}` : ''}
                         </p>
                       </div>
                       <p className="text-sm font-semibold text-[#2D0B0B]">
                         R${' '}
-                        {Number(item.price_at_purchase * item.quantity)
+                        {Number(item.price * item.quantity)
                           .toFixed(2)
                           .replace('.', ',')}
                       </p>
