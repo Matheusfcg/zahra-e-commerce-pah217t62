@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T13:54:22.068Z",
+  "generatedAt": "2026-12-03T14:16:03.891Z",
   "collections": [
     {
       "name": "users",
@@ -217,6 +217,30 @@
         {
           "name": "photos",
           "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "weight_g",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "height_cm",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "width_cm",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "length_cm",
+          "type": "number",
           "required": false,
           "system": false
         }
