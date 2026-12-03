@@ -5,7 +5,7 @@ import './main.css'
 
 // Versão da limpeza de caches: bump a cada build que muda assets/imagem para
 // forçar o descarte de caches antigos mesmo nos navegadores dos visitantes.
-const SW_CLEANUP_VERSION = 'v11-2026-12-03'
+const SW_CLEANUP_VERSION = 'v12-2026-12-03'
 
 // Cleanup legacy Service Workers and stale CacheStorage from older builds.
 // Roda em TODA inicialização: garante que nenhum service worker antigo
