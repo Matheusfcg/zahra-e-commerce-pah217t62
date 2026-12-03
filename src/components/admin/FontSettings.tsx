@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -20,28 +20,23 @@ export function FontSettings() {
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    ;(supabase as any)
-      .from('site_settings')
-      .select('setting_value')
-      .eq('setting_key', 'main_font')
-      .single()
-      .then(({ data, error }: any) => {
-        if (!error && data?.setting_value) {
-          setSelectedFont(data.setting_value)
-        } else {
-          // Fallback to primary_font
-          supabase
-            .from('site_content')
-            .select('content_value')
-            .eq('section_key', 'primary_font')
-            .single()
-            .then(({ data: legacy }) => {
-              if (legacy?.content_value) setSelectedFont(legacy.content_value)
-            })
+    let cancelled = false
+    pb.collection('site_settings')
+      .getFullList({ filter: pb.filter('key = {:k}', { k: 'main_font' }), requestKey: null })
+      .then((recs) => {
+        if (cancelled) return
+        const value = recs[0]?.value
+        if (value) {
+          setSelectedFont(String(value))
         }
         setLoading(false)
       })
-      .catch(() => setLoading(false))
+      .catch(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   useEffect(() => {
@@ -50,19 +45,19 @@ export function FontSettings() {
 
   const handleSave = async () => {
     setSaving(true)
-    const { error } = await (supabase as any).from('site_settings').upsert(
-      {
-        setting_key: 'main_font',
-        setting_value: selectedFont,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'setting_key' },
-    )
-    if (error) {
-      toast({ title: 'Erro ao salvar fonte', variant: 'destructive' })
-    } else {
+    try {
+      const recs = await pb
+        .collection('site_settings')
+        .getFullList({ filter: pb.filter('key = {:k}', { k: 'main_font' }), requestKey: null })
+      if (recs[0]) {
+        await pb.collection('site_settings').update(recs[0].id, { value: selectedFont })
+      } else {
+        await pb.collection('site_settings').create({ key: 'main_font', value: selectedFont })
+      }
       toast({ title: 'Fonte salva com sucesso!' })
       applyThemeFont(selectedFont)
+    } catch {
+      toast({ title: 'Erro ao salvar fonte', variant: 'destructive' })
     }
     setSaving(false)
   }

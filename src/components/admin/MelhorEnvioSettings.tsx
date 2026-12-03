@@ -1,11 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { toast } from '@/hooks/use-toast'
 import { Loader2, CheckCircle2, XCircle, ExternalLink, RefreshCw } from 'lucide-react'
-import { supabase } from '@/lib/supabase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+
+const SETTINGS_KEY = 'melhor_envio_settings'
+const TOKEN_KEY = 'melhor_envio_token'
 
 export function MelhorEnvioSettings() {
   const [loading, setLoading] = useState(false)
@@ -22,17 +26,15 @@ export function MelhorEnvioSettings() {
 
   const checkConnection = async () => {
     try {
-      const { data, error } = await supabase
-        .from('shipping_tokens')
-        .select('id, expires_at, updated_at')
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-
-      if (error) throw error
-      if (data) {
+      const recs = await pb.collection('site_settings').getFullList({
+        filter: pb.filter('key = {:k}', { k: TOKEN_KEY }),
+        requestKey: null,
+      })
+      const rec = recs[0]
+      const expiresAt = rec ? String((rec.value as any)?.expires_at || '') : ''
+      if (expiresAt) {
         setConnected(true)
-        setTokenExpiry(data.expires_at)
+        setTokenExpiry(expiresAt)
       } else {
         setConnected(false)
       }
@@ -45,17 +47,13 @@ export function MelhorEnvioSettings() {
 
   const loadSettings = async () => {
     try {
-      const { data } = await supabase
-        .from('site_content')
-        .select('content_value')
-        .eq('section_key', 'melhor_envio_settings')
-        .maybeSingle()
-
-      if (data?.content_value) {
-        const settings = JSON.parse(data.content_value)
-        if (settings.client_id) setClientId(settings.client_id)
-        if (settings.from_cep) setFromCep(settings.from_cep)
-      }
+      const recs = await pb.collection('site_settings').getFullList({
+        filter: pb.filter('key = {:k}', { k: SETTINGS_KEY }),
+        requestKey: null,
+      })
+      const settings = (recs[0]?.value as any) || {}
+      if (settings.client_id) setClientId(String(settings.client_id))
+      if (settings.from_cep) setFromCep(String(settings.from_cep))
     } catch {
       /* intentionally ignored */
     }
@@ -64,32 +62,31 @@ export function MelhorEnvioSettings() {
   const saveSettings = async () => {
     setLoading(true)
     try {
-      const { data: existing } = await supabase
-        .from('site_content')
-        .select('content_value')
-        .eq('section_key', 'melhor_envio_settings')
-        .maybeSingle()
-
-      const existingSettings = existing?.content_value ? JSON.parse(existing.content_value) : {}
-
-      const contentValue = JSON.stringify({
-        ...existingSettings,
-        client_id: clientId,
-        from_cep: fromCep,
+      const recs = await pb.collection('site_settings').getFullList({
+        filter: pb.filter('key = {:k}', { k: SETTINGS_KEY }),
+        requestKey: null,
       })
+      const existing = recs[0]
+      const existingSettings = (existing?.value as any) || {}
 
-      await supabase.from('site_content').upsert(
-        {
-          section_key: 'melhor_envio_settings',
-          content_value: contentValue,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'section_key' },
-      )
+      if (existing) {
+        await pb.collection('site_settings').update(existing.id, {
+          value: { ...existingSettings, client_id: clientId, from_cep: fromCep },
+        })
+      } else {
+        await pb.collection('site_settings').create({
+          key: SETTINGS_KEY,
+          value: { ...existingSettings, client_id: clientId, from_cep: fromCep },
+        })
+      }
 
       toast({ title: 'Configurações salvas com sucesso' })
-    } catch {
-      toast({ title: 'Erro ao salvar configurações', variant: 'destructive' })
+    } catch (e) {
+      toast({
+        title: 'Erro ao salvar configurações',
+        description: getErrorMessage(e),
+        variant: 'destructive',
+      })
     } finally {
       setLoading(false)
     }
@@ -166,11 +163,13 @@ export function MelhorEnvioSettings() {
         </div>
 
         <div className="space-y-2">
-          <Label>Client ID do Melhor Envio</Label>
+          <Label htmlFor="me-client-id">Client ID do Melhor Envio</Label>
           <Input
+            id="me-client-id"
             value={clientId}
             onChange={(e) => setClientId(e.target.value)}
             placeholder="Ex: 26564"
+            autoComplete="off"
           />
           <p className="text-xs text-muted-foreground">
             O Client ID é fornecido pelo Melhor Envio ao criar seu aplicativo OAuth.
@@ -178,12 +177,15 @@ export function MelhorEnvioSettings() {
         </div>
 
         <div className="space-y-2">
-          <Label>CEP de Origem (Loja)</Label>
+          <Label htmlFor="me-from-cep">CEP de Origem (Loja)</Label>
           <Input
+            id="me-from-cep"
             value={fromCep}
             onChange={(e) => setFromCep(e.target.value.replace(/\D/g, ''))}
             placeholder="00000000"
             maxLength={8}
+            inputMode="numeric"
+            autoComplete="postal-code"
           />
           <p className="text-xs text-muted-foreground">
             CEP de origem usado para calcular o frete dos produtos.

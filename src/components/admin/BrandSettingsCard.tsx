@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { toast } from '@/hooks/use-toast'
 import { Loader2, Save, Sparkles, RefreshCw } from 'lucide-react'
-import { invalidateSiteContentCache, getBrandInfoCached } from '@/services/siteContent'
+import {
+  invalidateSiteContentCache,
+  getBrandInfoCached,
+  getSiteContentCached,
+  saveSiteContentMap,
+} from '@/services/siteContent'
 
 export function BrandSettingsCard() {
   const [brandName, setBrandName] = useState('Meyve')
@@ -53,32 +57,14 @@ export function BrandSettingsCard() {
 
     setSaving(true)
     try {
-      const now = new Date().toISOString()
-      const entries = [
-        { section_key: 'brand_name', content_value: cleanName, updated_at: now },
-        {
-          section_key: 'brand_color',
-          content_value: brandColor.trim() || '#2D0B0B',
-          updated_at: now,
-        },
-        {
-          section_key: 'email_header_brand_name',
-          content_value: emailHeaderBrandName.trim(),
-          updated_at: now,
-        },
-        {
-          section_key: 'email_header_tagline',
-          content_value: emailTagline.trim(),
-          updated_at: now,
-        },
-      ]
-
-      for (const item of entries) {
-        const { error } = await supabase
-          .from('site_content')
-          .upsert(item, { onConflict: 'section_key' })
-        if (error) throw error
-      }
+      const map = await getSiteContentCached(true)
+      await saveSiteContentMap({
+        ...map,
+        brand_name: cleanName,
+        brand_color: brandColor.trim() || '#2D0B0B',
+        email_header_brand_name: emailHeaderBrandName.trim(),
+        email_header_tagline: emailTagline.trim(),
+      })
 
       invalidateSiteContentCache()
 

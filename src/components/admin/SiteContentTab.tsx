@@ -6,23 +6,41 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { toast } from '@/hooks/use-toast'
 import { Trash2, Plus, ArrowUp, ArrowDown, UploadCloud } from 'lucide-react'
 import { MelhorEnvioSettings } from '@/components/admin/MelhorEnvioSettings'
-import { invalidateSiteContentCache } from '@/services/siteContent'
+import {
+  invalidateSiteContentCache,
+  getSiteContentCached,
+  saveSiteContentMap,
+} from '@/services/siteContent'
+import { uploadSiteAsset } from '@/lib/pocketbase/upload'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+
+interface PixDetails {
+  name: string
+  key: string
+  institution: string
+  formattedKey: string
+}
+
+const DEFAULT_HERO_TEXT = {
+  eyebrow: 'HEY, GIRL!',
+  title: 'BEM-VINDA À MEYVE.',
+  buttonText: 'COMPRE AGORA',
+  buttonLink: '/produtos',
+}
+
+const DEFAULT_PIX: PixDetails = {
+  name: 'ELLEN CRISTINA',
+  key: '64278774000161',
+  institution: 'InfinitePay',
+  formattedKey: '64.278.774/0001-61',
+}
 
 export default function SiteContentTab() {
   const [heroImages, setHeroImages] = useState<string[]>([])
-  const [heroText, setHeroText] = useState({
-    eyebrow: 'HEY, GIRL!',
-    title: 'BEM-VINDA À MEYVE.',
-    buttonText: 'COMPRE AGORA',
-    buttonLink: '/produtos',
-  })
-  const [pix, setPix] = useState({
-    name: 'ELLEN CRISTINA',
-    key: '64278774000161',
-    institution: 'InfinitePay',
-    formattedKey: '64.278.774/0001-61',
-  })
+  const [heroText, setHeroText] = useState(DEFAULT_HERO_TEXT)
+  const [pix, setPix] = useState<PixDetails>(DEFAULT_PIX)
   const [loading, setLoading] = useState(false)
+  const [initialLoading, setInitialLoading] = useState(true)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -30,114 +48,89 @@ export default function SiteContentTab() {
   }, [])
 
   const loadContent = async () => {
-    const { supabase } = await import('@/lib/supabase/client')
-    const { data } = await supabase
-      .from('site_content')
-      .select('*')
-      .in('section_key', [
-        'hero_images',
-        'hero_banner_image',
-        'hero_eyebrow',
-        'hero_title',
-        'hero_button_text',
-        'hero_button_link',
-        'pix_details',
-      ])
-    if (data) {
-      const hero = data.find((d) => d.section_key === 'hero_images')
-      const bannerImg = data.find((d) => d.section_key === 'hero_banner_image')
-      const eyebrow = data.find((d) => d.section_key === 'hero_eyebrow')
-      const title = data.find((d) => d.section_key === 'hero_title')
-      const btnText = data.find((d) => d.section_key === 'hero_button_text')
-      const btnLink = data.find((d) => d.section_key === 'hero_button_link')
-      const p = data.find((d) => d.section_key === 'pix_details')
+    try {
+      const map = await getSiteContentCached(true)
 
-      if (bannerImg?.content_value) {
-        setHeroImages([bannerImg.content_value])
-      } else if (hero?.content_value) {
+      const bannerImg = map['hero_banner_image']
+      if (bannerImg) {
+        setHeroImages([bannerImg])
+      } else if (map['hero_images']) {
         try {
-          const parsed = JSON.parse(hero.content_value)
+          const parsed = JSON.parse(map['hero_images'])
           if (Array.isArray(parsed)) setHeroImages(parsed)
         } catch {
-          /* intentionally ignored */
+          /* valor legado ignorado */
         }
       }
 
       setHeroText({
-        eyebrow: eyebrow?.content_value || 'HEY, GIRL!',
-        title: title?.content_value || 'BEM-VINDA À MEYVE.',
-        buttonText: btnText?.content_value || 'COMPRE AGORA',
-        buttonLink: btnLink?.content_value || '/produtos',
+        eyebrow: map['hero_eyebrow'] || DEFAULT_HERO_TEXT.eyebrow,
+        title: map['hero_title'] || DEFAULT_HERO_TEXT.title,
+        buttonText: map['hero_button_text'] || DEFAULT_HERO_TEXT.buttonText,
+        buttonLink: map['hero_button_link'] || DEFAULT_HERO_TEXT.buttonLink,
       })
 
-      if (p?.content_value) {
+      if (map['pix_details']) {
         try {
-          setPix(JSON.parse(p.content_value))
+          setPix({ ...DEFAULT_PIX, ...JSON.parse(map['pix_details']) })
         } catch {
-          /* intentionally ignored */
+          /* valor legado ignorado */
         }
       }
+    } catch (e) {
+      toast({
+        title: 'Erro ao carregar conteúdo',
+        description: getErrorMessage(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setInitialLoading(false)
     }
   }
 
   const saveHeroImages = async () => {
     setLoading(true)
-    const { supabase } = await import('@/lib/supabase/client')
-    const cleanImages = heroImages.filter((img) => img.trim() !== '')
-    const updates = [
-      {
-        section_key: 'hero_images',
-        content_value: JSON.stringify(cleanImages),
-        updated_at: new Date().toISOString(),
-      },
-      {
-        section_key: 'hero_banner_image',
-        content_value: cleanImages[0] || '',
-        updated_at: new Date().toISOString(),
-      },
-      {
-        section_key: 'hero_eyebrow',
-        content_value: heroText.eyebrow,
-        updated_at: new Date().toISOString(),
-      },
-      {
-        section_key: 'hero_title',
-        content_value: heroText.title,
-        updated_at: new Date().toISOString(),
-      },
-      {
-        section_key: 'hero_button_text',
-        content_value: heroText.buttonText,
-        updated_at: new Date().toISOString(),
-      },
-      {
-        section_key: 'hero_button_link',
-        content_value: heroText.buttonLink,
-        updated_at: new Date().toISOString(),
-      },
-    ]
-
-    for (const item of updates) {
-      await supabase.from('site_content').upsert(item, { onConflict: 'section_key' })
+    try {
+      const map = await getSiteContentCached(true)
+      const cleanImages = heroImages.filter((img) => img.trim() !== '')
+      await saveSiteContentMap({
+        ...map,
+        hero_images: JSON.stringify(cleanImages),
+        hero_banner_image: cleanImages[0] || '',
+        hero_eyebrow: heroText.eyebrow,
+        hero_title: heroText.title,
+        hero_button_text: heroText.buttonText,
+        hero_button_link: heroText.buttonLink,
+      })
+      invalidateSiteContentCache()
+      toast({ title: 'Banner principal atualizado com sucesso' })
+    } catch (e) {
+      toast({
+        title: 'Erro ao salvar banner',
+        description: getErrorMessage(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setLoading(false)
     }
-    invalidateSiteContentCache()
-    toast({ title: 'Banner principal atualizado com sucesso' })
-    setLoading(false)
   }
 
   const savePix = async () => {
     setLoading(true)
-    const { supabase } = await import('@/lib/supabase/client')
-    await supabase.from('site_content').upsert(
-      {
-        section_key: 'pix_details',
-        content_value: JSON.stringify(pix),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'section_key' },
-    )
-    toast({ title: 'Dados do PIX salvos com sucesso' })
-    setLoading(false)
+    try {
+      const map = await getSiteContentCached(true)
+      await saveSiteContentMap({ ...map, pix_details: JSON.stringify(pix) })
+      invalidateSiteContentCache()
+      toast({ title: 'Dados do PIX salvos com sucesso' })
+    } catch (e) {
+      toast({
+        title: 'Erro ao salvar PIX',
+        description: getErrorMessage(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -146,24 +139,15 @@ export default function SiteContentTab() {
 
     setLoading(true)
     try {
-      const { supabase } = await import('@/lib/supabase/client')
-      const ext = file.name.split('.').pop() || 'jpg'
-      const fileName = `hero-${Date.now()}.${ext}`
-
-      const { error: uploadError } = await supabase.storage
-        .from('site-assets')
-        .upload(fileName, file, { upsert: true })
-
-      if (uploadError) throw uploadError
-
-      const {
-        data: { publicUrl },
-      } = supabase.storage.from('site-assets').getPublicUrl(fileName)
-
-      setHeroImages([...heroImages, publicUrl])
+      const url = await uploadSiteAsset(file, 'hero_images')
+      setHeroImages([...heroImages, url])
       toast({ title: 'Imagem carregada com sucesso!' })
     } catch (err: any) {
-      toast({ title: 'Erro ao carregar imagem', description: err.message, variant: 'destructive' })
+      toast({
+        title: 'Erro ao carregar imagem',
+        description: err?.message || getErrorMessage(err),
+        variant: 'destructive',
+      })
     } finally {
       setLoading(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -178,6 +162,14 @@ export default function SiteContentTab() {
       ;[newItems[index + 1], newItems[index]] = [newItems[index], newItems[index + 1]]
     }
     setHeroImages(newItems)
+  }
+
+  if (initialLoading) {
+    return (
+      <div className="py-8 flex justify-center">
+        <div className="h-6 w-6 border-2 border-[#2D0B0B] border-t-transparent rounded-full animate-spin" />
+      </div>
+    )
   }
 
   return (
@@ -245,6 +237,7 @@ export default function SiteContentTab() {
                 <Button
                   variant="destructive"
                   size="icon"
+                  aria-label={`Remover banner ${i + 1}`}
                   onClick={() => setHeroImages(heroImages.filter((_, idx) => idx !== i))}
                 >
                   <Trash2 className="w-4 h-4" />
@@ -266,6 +259,7 @@ export default function SiteContentTab() {
                   ref={fileInputRef}
                   onChange={handleFileUpload}
                   accept="image/*"
+                  aria-label="Enviar imagem do banner"
                 />
                 <Button
                   variant="outline"
@@ -345,8 +339,9 @@ export default function SiteContentTab() {
         </CardHeader>
         <CardContent className="space-y-5 pt-6">
           <div className="space-y-2">
-            <Label>Nome do Recebedor</Label>
+            <Label htmlFor="pix-name">Nome do Recebedor</Label>
             <Input
+              id="pix-name"
               value={pix.name}
               onChange={(e) => setPix({ ...pix, name: e.target.value })}
               placeholder="Ex: ELLEN CRISTINA"
@@ -354,24 +349,27 @@ export default function SiteContentTab() {
             />
           </div>
           <div className="space-y-2">
-            <Label>CNPJ / Chave PIX (Apenas números ou formato exato)</Label>
+            <Label htmlFor="pix-key">CNPJ / Chave PIX (Apenas números ou formato exato)</Label>
             <Input
+              id="pix-key"
               value={pix.key}
               onChange={(e) => setPix({ ...pix, key: e.target.value })}
               placeholder="Ex: 64278774000161"
             />
           </div>
           <div className="space-y-2">
-            <Label>Chave Formatada (Apenas para exibição)</Label>
+            <Label htmlFor="pix-formatted">Chave Formatada (Apenas para exibição)</Label>
             <Input
+              id="pix-formatted"
               value={pix.formattedKey}
               onChange={(e) => setPix({ ...pix, formattedKey: e.target.value })}
               placeholder="Ex: 64.278.774/0001-61"
             />
           </div>
           <div className="space-y-2">
-            <Label>Instituição Financeira</Label>
+            <Label htmlFor="pix-institution">Instituição Financeira</Label>
             <Input
+              id="pix-institution"
               value={pix.institution}
               onChange={(e) => setPix({ ...pix, institution: e.target.value })}
               placeholder="Ex: InfinitePay"
