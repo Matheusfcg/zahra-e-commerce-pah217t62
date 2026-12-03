@@ -16,10 +16,11 @@ import {
 } from '@/services/emailTemplates'
 import {
   getBrandInfoCached,
+  getSiteContentCached,
+  saveSiteContentMap,
   BrandSettings,
   invalidateSiteContentCache,
 } from '@/services/siteContent'
-import { supabase } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -351,27 +352,14 @@ export function EmailTemplatesManager() {
 
     if (headerBrandChanged || headerTaglineChanged) {
       try {
-        const now = new Date().toISOString()
-        const updates: { section_key: string; content_value: string; updated_at: string }[] = []
-
+        const map = await getSiteContentCached(true)
         if (headerBrandChanged) {
-          updates.push({
-            section_key: 'email_header_brand_name',
-            content_value: formHeaderBrandName.trim(),
-            updated_at: now,
-          })
+          map.email_header_brand_name = formHeaderBrandName.trim()
         }
         if (headerTaglineChanged) {
-          updates.push({
-            section_key: 'email_header_tagline',
-            content_value: formHeaderTagline.trim(),
-            updated_at: now,
-          })
+          map.email_header_tagline = formHeaderTagline.trim()
         }
-
-        for (const item of updates) {
-          await supabase.from('site_content').upsert(item, { onConflict: 'section_key' })
-        }
+        await saveSiteContentMap(map)
         invalidateSiteContentCache()
       } catch (err: any) {
         console.warn('Erro ao atualizar cabeçalho do e-mail em site_content:', err)

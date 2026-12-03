@@ -1,11 +1,31 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { toast } from '@/hooks/use-toast'
 import { Loader2, Plus, Trash2, Save } from 'lucide-react'
+
+const readSetting = async (key: string): Promise<any | null> => {
+  const recs = await pb.collection('site_settings').getFullList({
+    filter: pb.filter('key = {:k}', { k: key }),
+    requestKey: null,
+  })
+  return recs[0]?.value ?? null
+}
+
+const writeSetting = async (key: string, value: any) => {
+  const recs = await pb.collection('site_settings').getFullList({
+    filter: pb.filter('key = {:k}', { k: key }),
+    requestKey: null,
+  })
+  if (recs[0]) {
+    await pb.collection('site_settings').update(recs[0].id, { value })
+  } else {
+    await pb.collection('site_settings').create({ key, value })
+  }
+}
 
 export function DynamicSiteContentLoader() {
   const [categories, setCategories] = useState<string[]>([])
@@ -24,58 +44,47 @@ export function DynamicSiteContentLoader() {
 
   const fetchData = async () => {
     setIsLoading(true)
-    const { data } = await supabase
-      .from('site_content')
-      .select('*')
-      .in('section_key', ['home_categories', 'pix_config'])
-    if (data) {
-      const catData = data.find((d) => d.section_key === 'home_categories')
-      if (catData?.content_value) {
-        try {
-          const parsed = JSON.parse(catData.content_value)
-          if (Array.isArray(parsed)) setCategories(parsed)
-        } catch {
-          /* intentionally ignored */
-        }
+    try {
+      const catData = await readSetting('home_categories')
+      if (Array.isArray(catData)) setCategories(catData)
+
+      const pixData = await readSetting('pix_config')
+      if (pixData && typeof pixData === 'object') {
+        setPixConfig({
+          nome: pixData.nome || '',
+          chave: pixData.chave || '',
+          instituicao: pixData.instituicao || '',
+        })
       }
-      const pixData = data.find((d) => d.section_key === 'pix_config')
-      if (pixData?.content_value) {
-        try {
-          setPixConfig(JSON.parse(pixData.content_value))
-        } catch {
-          /* intentionally ignored */
-        }
-      }
+    } catch {
+      // silencioso: mantém estados padrão
+    } finally {
+      setIsLoading(false)
     }
-    setIsLoading(false)
   }
 
   const handleSaveCategories = async () => {
     setIsSaving(true)
-    await supabase.from('site_content').upsert(
-      {
-        section_key: 'home_categories',
-        content_value: JSON.stringify(categories),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'section_key' },
-    )
-    toast({ title: 'Categorias salvas com sucesso!' })
-    setIsSaving(false)
+    try {
+      await writeSetting('home_categories', categories)
+      toast({ title: 'Categorias salvas com sucesso!' })
+    } catch {
+      toast({ title: 'Erro ao salvar categorias', variant: 'destructive' })
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const handleSavePix = async () => {
     setIsSaving(true)
-    await supabase.from('site_content').upsert(
-      {
-        section_key: 'pix_config',
-        content_value: JSON.stringify(pixConfig),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'section_key' },
-    )
-    toast({ title: 'Configurações PIX salvas!' })
-    setIsSaving(false)
+    try {
+      await writeSetting('pix_config', pixConfig)
+      toast({ title: 'Configurações PIX salvas!' })
+    } catch {
+      toast({ title: 'Erro ao salvar configurações PIX', variant: 'destructive' })
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   if (isLoading) {

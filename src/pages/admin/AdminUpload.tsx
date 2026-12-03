@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useAuth } from '@/hooks/use-auth'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { uploadSiteAsset } from '@/lib/pocketbase/upload'
+import { saveSiteContentMap, saveCategories } from '@/services/siteContent'
+import { getProducts } from '@/services/products'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
@@ -72,9 +75,18 @@ export default function AdminUpload() {
   }, [user])
 
   const fetchProductCategories = async () => {
-    const { data, error } = await supabase.from('categories').select('*').order('name')
-    if (data) setProductCategories(data)
-    if (error) toast.error('Erro ao buscar categorias')
+    try {
+      const recs = await pb.collection('site_settings').getFullList({
+        filter: pb.filter('key = {:k}', { k: 'categories' }),
+        requestKey: null,
+      })
+      const cats = ((recs[0]?.value as any[]) || []).sort((a, b) =>
+        (a.name || '').localeCompare(b.name || ''),
+      )
+      setProductCategories(cats)
+    } catch {
+      toast.error('Erro ao buscar categorias')
+    }
   }
 
   const handleCreateCategory = async (e: React.FormEvent) => {
@@ -87,41 +99,44 @@ export default function AdminUpload() {
       .replace(/[^a-z0-9\u00C0-\u00FF]+/g, '-')
       .replace(/(^-|-$)+/g, '')
 
-    const { error } = await supabase.from('categories').insert([{ name: newCategoryName, slug }])
-    setIsCreatingCategory(false)
-
-    if (error) {
-      toast.error('Erro ao criar categoria: ' + error.message)
-    } else {
+    try {
+      await saveCategories([
+        ...productCategories,
+        { id: `cat-${Date.now()}`, name: newCategoryName, slug, is_featured: false },
+      ])
       toast.success('Categoria criada com sucesso!')
       setNewCategoryName('')
       fetchProductCategories()
+    } catch (err: any) {
+      toast.error('Erro ao criar categoria: ' + (err?.message || err))
+    } finally {
+      setIsCreatingCategory(false)
     }
   }
 
   const handleDeleteCategory = async (id: string) => {
-    const { error } = await supabase.from('categories').delete().eq('id', id)
-    if (error) {
-      toast.error('Erro ao excluir categoria: ' + error.message)
-    } else {
+    try {
+      await saveCategories(productCategories.filter((c) => c.id !== id))
       toast.success('Categoria excluída com sucesso!')
       fetchProductCategories()
+    } catch (err: any) {
+      toast.error('Erro ao excluir categoria: ' + (err?.message || err))
     }
   }
 
   const fetchProducts = async () => {
-    const { data, error } = await supabase
-      .from('products')
-      .select('*, product_images(*), product_colors(*), product_sizes(*), product_variants(*)')
-      .order('name')
-    if (data) setProducts(data)
-    if (error) toast.error('Erro ao buscar produtos')
+    try {
+      const data = await getProducts()
+      setProducts([...data].sort((a, b) => (a.name || '').localeCompare(b.name || '')))
+    } catch {
+      toast.error('Erro ao buscar produtos')
+    }
   }
 
   const fetchSiteContent = async () => {
-    const { data, error } = await supabase.from('site_content').select('*').order('section_key')
-    if (data) {
-      const existingKeys = new Set(data.map((d) => d.section_key))
+    try {
+      const content = await getSiteContentCached(true)
+      const map: Record<string, string> = { ...(content || {}) }
       const requiredKeys = [
         { key: 'brand_name', value: 'MEYVES' },
         { key: 'brand_color', value: '#2D0B0B' },
@@ -153,17 +168,12 @@ export default function AdminUpload() {
         { key: 'exchange_return_policy', value: '' },
       ]
 
-      const mergedData = [...data]
-      requiredKeys.forEach((req) => {
-        if (!existingKeys.has(req.key)) {
-          mergedData.push({
-            id: '',
-            section_key: req.key,
-            content_value: req.value,
-            updated_at: new Date().toISOString(),
-          })
-        }
-      })
+      const mergedData = requiredKeys.map((req) => ({
+        id: map[req.key] !== undefined ? 'db' : '',
+        section_key: req.key,
+        content_value: map[req.key] !== undefined ? map[req.key] : req.value,
+        updated_at: new Date().toISOString(),
+      }))
 
       setSiteContent(mergedData)
       ;(window as any).__siteContentState = mergedData
@@ -172,8 +182,9 @@ export default function AdminUpload() {
         ;(window as any).__siteContentState =
           typeof val === 'function' ? val((window as any).__siteContentState) : val
       }
+    } catch {
+      toast.error('Erro ao buscar conteúdos do site')
     }
-    if (error) toast.error('Erro ao buscar conteúdos do site')
   }
 
   useEffect(() => {
@@ -195,26 +206,27 @@ export default function AdminUpload() {
   }
 
   const handleToggleFeatured = async (id: string, is_featured: boolean) => {
-    const { error } = await supabase.from('products').update({ is_featured }).eq('id', id)
-    if (error) {
-      toast.error('Erro ao atualizar destaque: ' + error.message)
-    } else {
+    try {
+      await pb.collection('products').update(id, { is_featured })
       toast.success('Destaque atualizado!')
       fetchProducts()
+    } catch (err: any) {
+      toast.error('Erro ao atualizar destaque: ' + (err?.message || err))
     }
   }
 
   const handleDelete = async () => {
     if (!productToDelete) return
     setIsDeleting(true)
-    const { error } = await supabase.from('products').delete().eq('id', productToDelete.id)
-    setIsDeleting(false)
-    if (error) {
-      toast.error('Erro ao excluir produto: ' + error.message)
-    } else {
+    try {
+      await pb.collection('products').delete(productToDelete.id)
       toast.success('Produto removido com sucesso!')
       setProductToDelete(null)
       fetchProducts()
+    } catch (err: any) {
+      toast.error('Erro ao excluir produto: ' + (err?.message || err))
+    } finally {
+      setIsDeleting(false)
     }
   }
 
@@ -222,21 +234,11 @@ export default function AdminUpload() {
     e.preventDefault()
     setSavingContent(true)
     try {
+      const map: Record<string, string> = {}
       for (const item of siteContent) {
-        if (item.id) {
-          await supabase
-            .from('site_content')
-            .update({ content_value: item.content_value })
-            .eq('id', item.id)
-        } else {
-          await supabase
-            .from('site_content')
-            .upsert(
-              { section_key: item.section_key, content_value: item.content_value },
-              { onConflict: 'section_key' },
-            )
-        }
+        map[item.section_key] = item.content_value
       }
+      await saveSiteContentMap(map)
       invalidateSiteContentCache()
       toast.success('Conteúdo atualizado com sucesso!')
       setTimeout(() => {
@@ -257,22 +259,11 @@ export default function AdminUpload() {
 
   const handleImageUpload = async (key: string, file: File) => {
     try {
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${Math.random()}.${fileExt}`
-      const filePath = `site-content/${fileName}`
-
-      const { error: uploadError } = await supabase.storage
-        .from('product-images')
-        .upload(filePath, file)
-
-      if (uploadError) throw uploadError
-
-      const { data } = supabase.storage.from('product-images').getPublicUrl(filePath)
-
-      handleContentChangeByKey(key, data.publicUrl)
+      const url = await uploadSiteAsset(file)
+      handleContentChangeByKey(key, url)
       toast.success('Imagem enviada com sucesso!')
     } catch (err: any) {
-      toast.error('Erro ao enviar imagem: ' + err.message)
+      toast.error('Erro ao enviar imagem: ' + (err?.message || err))
     }
   }
 

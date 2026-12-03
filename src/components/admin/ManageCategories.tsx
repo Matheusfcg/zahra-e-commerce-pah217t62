@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { saveCategories } from '@/services/siteContent'
+import { uploadSiteAsset } from '@/lib/pocketbase/upload'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -22,6 +24,8 @@ import {
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
+// Categorias vivem em site_settings.key='categories' como um array JSON:
+// [{ id, name, slug, description, image_url, is_featured }]
 export function ManageCategories() {
   const [categories, setCategories] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -39,15 +43,19 @@ export function ManageCategories() {
   const { toast } = useToast()
 
   const fetchCategories = async () => {
-    const { data, error } = await supabase.from('categories').select('*').order('name')
-    if (error) {
+    try {
+      const recs = await pb.collection('site_settings').getFullList({
+        filter: pb.filter('key = {:k}', { k: 'categories' }),
+        requestKey: null,
+      })
+      const cats = (recs[0]?.value as any[]) || []
+      setCategories([...cats].sort((a, b) => (a.name || '').localeCompare(b.name || '')))
+    } catch {
       toast({
         title: 'Erro',
         description: 'Não foi possível carregar as categorias.',
         variant: 'destructive',
       })
-    } else {
-      setCategories(data || [])
     }
     setIsLoading(false)
   }
@@ -56,30 +64,24 @@ export function ManageCategories() {
     fetchCategories()
   }, [])
 
+  const uploadImage = async (file: File): Promise<string> => {
+    // uploadSiteAsset já devolve a URL pública completa do arquivo gravado
+    return uploadSiteAsset(file)
+  }
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
 
     setUploadingImage(true)
     try {
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${Math.random()}.${fileExt}`
-      const filePath = `${fileName}`
-
-      const { error: uploadError } = await supabase.storage
-        .from('category-images')
-        .upload(filePath, file)
-
-      if (uploadError) throw uploadError
-
-      const { data } = supabase.storage.from('category-images').getPublicUrl(filePath)
-
-      setNewCategoryImageUrl(data.publicUrl)
+      const url = await uploadImage(file)
+      setNewCategoryImageUrl(url)
       toast({ title: 'Sucesso', description: 'Imagem enviada com sucesso!' })
     } catch (error: any) {
       toast({
         title: 'Erro',
-        description: 'Não foi possível enviar a imagem: ' + error.message,
+        description: 'Não foi possível enviar a imagem: ' + (error?.message || error),
         variant: 'destructive',
       })
     } finally {
@@ -93,24 +95,13 @@ export function ManageCategories() {
 
     setIsSaving(true)
     try {
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${Math.random()}.${fileExt}`
-      const filePath = `${fileName}`
-
-      const { error: uploadError } = await supabase.storage
-        .from('category-images')
-        .upload(filePath, file)
-
-      if (uploadError) throw uploadError
-
-      const { data } = supabase.storage.from('category-images').getPublicUrl(filePath)
-
-      setEditingCategory({ ...editingCategory, image_url: data.publicUrl })
+      const url = await uploadImage(file)
+      setEditingCategory({ ...editingCategory, image_url: url })
       toast({ title: 'Sucesso', description: 'Imagem enviada com sucesso!' })
     } catch (error: any) {
       toast({
         title: 'Erro',
-        description: 'Não foi possível enviar a imagem: ' + error.message,
+        description: 'Não foi possível enviar a imagem: ' + (error?.message || error),
         variant: 'destructive',
       })
     } finally {
@@ -144,37 +135,40 @@ export function ManageCategories() {
     if (!newCategoryName.trim()) return
 
     setIsSaving(true)
-    const slug =
-      newCategorySlug.trim() ||
-      newCategoryName
-        .trim()
-        .toLowerCase()
-        .replace(/[\s_]+/g, '-')
-        .replace(/[^\w-]+/g, '')
+    try {
+      const slug =
+        newCategorySlug.trim() ||
+        newCategoryName
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_]+/g, '-')
+          .replace(/[^\w-]+/g, '')
 
-    const { error } = await supabase.from('categories').insert({
-      name: newCategoryName.trim(),
-      slug,
-      description: newCategoryDescription.trim() || null,
-      image_url: newCategoryImageUrl.trim() || null,
-      is_featured: newCategoryIsFeatured,
-    })
-
-    if (error) {
-      toast({
-        title: 'Erro',
-        description: 'Não foi possível criar a categoria.',
-        variant: 'destructive',
-      })
-      setIsSaving(false)
-    } else {
+      await saveCategories([
+        ...categories,
+        {
+          id: `cat-${Date.now()}`,
+          name: newCategoryName.trim(),
+          slug,
+          description: newCategoryDescription.trim() || null,
+          image_url: newCategoryImageUrl.trim() || null,
+          is_featured: newCategoryIsFeatured,
+        },
+      ])
       toast({ title: 'Sucesso', description: 'Categoria criada com sucesso.' })
-      fetchCategories()
+      await fetchCategories()
       setNewCategoryName('')
       setNewCategorySlug('')
       setNewCategoryDescription('')
       setNewCategoryImageUrl('')
       setNewCategoryIsFeatured(false)
+    } catch (error: any) {
+      toast({
+        title: 'Erro',
+        description: 'Não foi possível criar a categoria: ' + (error?.message || error),
+        variant: 'destructive',
+      })
+    } finally {
       setIsSaving(false)
     }
   }
@@ -182,16 +176,16 @@ export function ManageCategories() {
   const handleDelete = async (id: string) => {
     if (!confirm('Tem certeza que deseja excluir esta categoria?')) return
 
-    const { error } = await supabase.from('categories').delete().eq('id', id)
-    if (error) {
-      toast({
-        title: 'Erro',
-        description: 'Não foi possível excluir a categoria.',
-        variant: 'destructive',
-      })
-    } else {
+    try {
+      await saveCategories(categories.filter((c) => c.id !== id))
       toast({ title: 'Sucesso', description: 'Categoria excluída com sucesso.' })
       fetchCategories()
+    } catch (error: any) {
+      toast({
+        title: 'Erro',
+        description: 'Não foi possível excluir a categoria: ' + (error?.message || error),
+        variant: 'destructive',
+      })
     }
   }
 
@@ -200,36 +194,38 @@ export function ManageCategories() {
     if (!editingCategory) return
 
     setIsSaving(true)
-    const slug =
-      editingCategory.slug?.trim() ||
-      editingCategory.name
-        .trim()
-        .toLowerCase()
-        .replace(/[\s_]+/g, '-')
-        .replace(/[^\w-]+/g, '')
+    try {
+      const slug =
+        editingCategory.slug?.trim() ||
+        editingCategory.name
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_]+/g, '-')
+          .replace(/[^\w-]+/g, '')
 
-    const { error } = await supabase
-      .from('categories')
-      .update({
-        name: editingCategory.name.trim(),
-        slug,
-        description: editingCategory.description?.trim() || null,
-        image_url: editingCategory.image_url?.trim() || null,
-        is_featured: editingCategory.is_featured,
-      })
-      .eq('id', editingCategory.id)
-
-    if (error) {
-      toast({
-        title: 'Erro',
-        description: 'Não foi possível atualizar a categoria.',
-        variant: 'destructive',
-      })
-      setIsSaving(false)
-    } else {
+      await saveCategories(
+        categories.map((c) =>
+          c.id === editingCategory.id
+            ? {
+                ...editingCategory,
+                name: editingCategory.name.trim(),
+                slug,
+                description: editingCategory.description?.trim() || null,
+                image_url: editingCategory.image_url?.trim() || null,
+              }
+            : c,
+        ),
+      )
       toast({ title: 'Sucesso', description: 'Categoria atualizada com sucesso.' })
       setEditingCategory(null)
-      fetchCategories()
+      await fetchCategories()
+    } catch (error: any) {
+      toast({
+        title: 'Erro',
+        description: 'Não foi possível atualizar a categoria: ' + (error?.message || error),
+        variant: 'destructive',
+      })
+    } finally {
       setIsSaving(false)
     }
   }
@@ -281,6 +277,8 @@ export function ManageCategories() {
                   src={newCategoryImageUrl}
                   alt="Preview"
                   className="w-full h-full object-cover"
+                  width={64}
+                  height={64}
                 />
               </div>
             )}
@@ -350,6 +348,8 @@ export function ManageCategories() {
                           src={cat.image_url}
                           alt={cat.name}
                           className="w-full h-full object-cover"
+                          width={40}
+                          height={40}
                         />
                       </div>
                     ) : (
@@ -372,10 +372,20 @@ export function ManageCategories() {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" onClick={() => setEditingCategory(cat)}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Editar categoria ${cat.name}`}
+                      onClick={() => setEditingCategory(cat)}
+                    >
                       <Edit2 className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="icon" onClick={() => handleDelete(cat.id)}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Excluir categoria ${cat.name}`}
+                      onClick={() => handleDelete(cat.id)}
+                    >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </TableCell>
@@ -430,6 +440,8 @@ export function ManageCategories() {
                           src={editingCategory.image_url}
                           alt="Preview"
                           className="w-full h-full object-cover"
+                          width={64}
+                          height={64}
                         />
                       </div>
                     )}

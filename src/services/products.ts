@@ -49,6 +49,8 @@ export type Product = {
   product_images: ProductImage[]
   product_sizes?: ProductSize[]
   product_variants?: ProductVariant[]
+  // Registro bruto do PocketBase (nomes dos arquivos em photos etc.)
+  _raw?: any
 }
 
 const CACHE_TTL = 5 * 60 * 1000 // 5 minutes
@@ -135,6 +137,7 @@ export const mapProduct = (rec: any): Product => {
     product_images,
     product_sizes: [],
     product_variants: variants,
+    _raw: rec,
   }
 }
 

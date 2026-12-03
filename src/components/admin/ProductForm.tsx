@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { uploadSiteAsset } from '@/lib/pocketbase/upload'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,14 +23,6 @@ interface ProductFormProps {
   onCancel: () => void
 }
 
-interface SizeEntry {
-  id: string
-  size_name: string
-  quantity: string
-  isNew?: boolean
-  _deleted?: boolean
-}
-
 interface VariantEntry {
   id: string
   size_name: string
@@ -38,6 +31,22 @@ interface VariantEntry {
   isNew?: boolean
   _deleted?: boolean
 }
+
+interface ImageEntry {
+  // Foto nova (File) ainda não enviada; filename = arquivo já no storage do
+  // PocketBase; legacy = URL antiga (Supabase) mantida no fallback image_urls.
+  id: string
+  file?: File
+  filename?: string
+  legacy?: boolean
+  url?: string
+  display_order: number
+  is_cover: boolean
+  _deleted?: boolean
+}
+
+const fileUrl = (rec: any, filename: string) =>
+  `${pb.baseUrl}/api/files/${rec.collectionId || rec.collectionName}/${rec.id}/${filename}`
 
 export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) {
   const [loading, setLoading] = useState(false)
@@ -59,16 +68,24 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
     length_cm: '',
   })
 
-  const [images, setImages] = useState<any[]>([])
-  const [sizes, setSizes] = useState<SizeEntry[]>([])
+  const [images, setImages] = useState<ImageEntry[]>([])
+  const [sizes, setSizes] = useState<VariantEntry[]>([])
   const [variants, setVariants] = useState<VariantEntry[]>([])
   const [uploadingImage, setUploadingImage] = useState(false)
-  const [categories, setCategories] = useState<{ id: string; name: string }[]>([])
+  const [categories, setCategories] = useState<{ name: string }[]>([])
 
   useEffect(() => {
     const fetchCategories = async () => {
-      const { data } = await supabase.from('categories').select('id, name').order('name')
-      if (data) setCategories(data)
+      try {
+        const recs = await pb.collection('site_settings').getFullList({
+          filter: pb.filter('key = {:k}', { k: 'categories' }),
+          requestKey: null,
+        })
+        const cats = (recs[0]?.value as any[]) || []
+        setCategories(cats.map((c: any) => ({ name: c.name })))
+      } catch {
+        // sem categorias cadastradas
+      }
     }
     fetchCategories()
   }, [])
@@ -94,23 +111,31 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
       })
 
       if (product.product_images) {
-        const sortedImages = [...product.product_images].sort(
-          (a, b) => (a.display_order || 0) - (b.display_order || 0),
-        )
-        setImages(sortedImages.map((img) => ({ ...img, _deleted: false })))
-      }
-
-      if (product.product_sizes && product.product_sizes.length > 0) {
-        setSizes(
-          product.product_sizes.map((s: any) => ({
-            ...s,
-            quantity: s.quantity.toString(),
-            _deleted: false,
-          })),
+        // product_images do mapa: quando o produto tem fotos nativas (photos),
+        // os ids seguem o formato `${productId}-photo-N` e a url aponta para o
+        // storage do PocketBase — nesse caso guardamos o filename para NÃO
+        // reenviar nem perder o arquivo ao salvar. Senão, é URL legada.
+        const raw = product._raw
+        const rawPhotos: string[] = Array.isArray(raw?.photos) ? raw.photos : []
+        setImages(
+          product.product_images.map((img: any, idx: number) => {
+            const isPbPhoto = img.id.startsWith(`${product.id}-photo-`)
+            return {
+              id: img.id,
+              filename: isPbPhoto ? rawPhotos[parseInt(img.id.split('-photo-')[1], 10)] : undefined,
+              legacy: !isPbPhoto,
+              url: img.url,
+              display_order: img.display_order || 0,
+              is_cover: !!img.is_cover,
+              _deleted: false,
+            }
+          }),
         )
       } else {
-        setSizes([])
+        setImages([])
       }
+
+      setSizes([])
 
       if (product.product_variants && product.product_variants.length > 0) {
         setVariants(
@@ -124,6 +149,7 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
         setVariants([])
       }
     } else {
+      setImages([])
       setSizes([])
       setVariants([
         {
@@ -155,32 +181,17 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
 
     setUploadingImage(true)
     try {
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${Math.random()}.${fileExt}`
-      const filePath = `products/${fileName}`
-
-      const { error: uploadError } = await supabase.storage
-        .from('product-images')
-        .upload(filePath, file)
-      if (uploadError) throw uploadError
-
-      const { data } = supabase.storage.from('product-images').getPublicUrl(filePath)
-
       const hasCover = images.some((i) => !i._deleted && i.is_cover)
-
-      const newImage = {
+      const newImage: ImageEntry = {
         id: `temp-${Date.now()}`,
-        url: data.publicUrl,
+        file,
+        url: URL.createObjectURL(file),
         display_order: images.filter((i) => !i._deleted).length,
         is_cover: !hasCover,
-        isNew: true,
         _deleted: false,
       }
-
       setImages([...images, newImage])
-      toast.success('Imagem carregada com sucesso!')
-    } catch (err: any) {
-      toast.error('Erro ao fazer upload da imagem: ' + err.message)
+      toast.success('Imagem anexada (será enviada ao salvar o produto).')
     } finally {
       setUploadingImage(false)
     }
@@ -249,27 +260,6 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
 
   const activeSizes = sizes.filter((s) => !s._deleted)
 
-  const addSize = (sizeName: string) => {
-    setSizes([
-      ...sizes,
-      {
-        id: `temp-${Date.now()}`,
-        size_name: sizeName,
-        quantity: '0',
-        isNew: true,
-        _deleted: false,
-      },
-    ])
-  }
-
-  const updateSize = (id: string, field: string, value: string) => {
-    setSizes(sizes.map((s) => (s.id === id ? { ...s, [field]: value } : s)))
-  }
-
-  const removeSize = (id: string) => {
-    setSizes(sizes.map((s) => (s.id === id ? { ...s, _deleted: true } : s)))
-  }
-
   const activeVariants = variants.filter((v) => !v._deleted)
 
   const addVariant = () => {
@@ -326,11 +316,11 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
     try {
       let productId = product?.id
 
-      const productData = {
+      const productData: Record<string, any> = {
         name: formData.name,
         slug: formData.slug,
         price: parseFloat(formData.price),
-        quantity: parseInt(formData.quantity || '0', 10),
+        stock_total: parseInt(formData.quantity || '0', 10),
         description: formData.description,
         composition: formData.composition,
         measurements: formData.measurements,
@@ -344,84 +334,63 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
         length_cm: formData.length_cm ? parseFloat(formData.length_cm) : 0,
       }
 
-      if (productId) {
-        const { error } = await supabase.from('products').update(productData).eq('id', productId)
-        if (error) throw error
-      } else {
-        const { data, error } = await supabase
-          .from('products')
-          .insert([productData])
-          .select()
-          .single()
-        if (error) throw error
-        productId = data.id
-      }
+      // Fotos: no PocketBase, novos arquivos enviados ao campo multiple "photos"
+      // são ANEXADOS aos existentes; para excluir uma foto nativa usa-se a
+      // chave "photos-" com o nome do arquivo. URLs legadas do Supabase
+      // continuam no fallback JSON image_urls.
+      const newPhotoFiles = activeImages.filter((i) => i.file).map((i) => i.file as File)
+      const legacyUrls = activeImages
+        .filter((i) => i.legacy && !i.file && i.url)
+        .map((i) => i.url as string)
+      const removedFilenames = images
+        .filter((i) => i._deleted && i.filename)
+        .map((i) => i.filename as string)
 
-      // Process sizes
-      for (const size of sizes) {
-        if (size._deleted) {
-          if (!size.isNew) {
-            await supabase.from('product_sizes').delete().eq('id', size.id)
-          }
-        } else {
-          const sizeData = {
-            product_id: productId,
-            size_name: size.size_name,
-            quantity: parseInt(size.quantity || '0', 10),
-          }
-          if (size.isNew) {
-            await supabase.from('product_sizes').insert([sizeData])
-          } else {
-            await supabase.from('product_sizes').update(sizeData).eq('id', size.id)
-          }
+      productData.image_urls = legacyUrls
+
+      let payload: Record<string, any> = productData
+      if (newPhotoFiles.length > 0 || removedFilenames.length > 0) {
+        const fd = new FormData()
+        for (const [k, v] of Object.entries(productData)) {
+          if (v === undefined || v === null) continue
+          fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v))
         }
+        for (const f of newPhotoFiles) fd.append('photos', f)
+        for (const f of removedFilenames) fd.append('photos-', f)
+        payload = fd as unknown as Record<string, any>
       }
 
-      // Process variants
+      if (productId) {
+        await pb.collection('products').update(productId, payload)
+      } else {
+        payload.active = true
+        const rec = await pb.collection('products').create(payload)
+        productId = rec.id
+      }
+
+      // Variantes (product_variants: product/size/color/stock)
+      const existingVariants = await pb.collection('product_variants').getFullList({
+        filter: pb.filter('product = {:p}', { p: productId }),
+        requestKey: null,
+      })
+      const existingById = new Map(existingVariants.map((v) => [v.id, v]))
+
       for (const variant of variants) {
         if (variant._deleted) {
-          if (!variant.isNew) {
-            await supabase.from('product_variants').delete().eq('id', variant.id)
+          if (!variant.isNew && existingById.has(variant.id)) {
+            await pb.collection('product_variants').delete(variant.id)
           }
         } else {
           const variantData = {
-            product_id: productId,
-            size_name: variant.size_name,
-            color_name: variant.color_name,
-            quantity: parseInt(variant.quantity || '0', 10),
+            product: productId,
+            size: variant.size_name,
+            color: variant.color_name,
+            stock: parseInt(variant.quantity || '0', 10),
           }
           if (variant.isNew) {
-            await supabase.from('product_variants').insert([variantData])
+            await pb.collection('product_variants').create(variantData)
           } else {
-            await supabase.from('product_variants').update(variantData).eq('id', variant.id)
-          }
-        }
-      }
-
-      // Process images
-      for (const img of images) {
-        if (img._deleted) {
-          if (!img.isNew) {
-            await supabase.from('product_images').delete().eq('id', img.id)
-          }
-        } else {
-          if (img.isNew) {
-            await supabase.from('product_images').insert([
-              {
-                product_id: productId,
-                url: img.url,
-                display_order: img.display_order,
-                is_cover: img.is_cover || false,
-              },
-            ])
-          } else {
-            await supabase
-              .from('product_images')
-              .update({
-                display_order: img.display_order,
-                is_cover: img.is_cover || false,
-              })
-              .eq('id', img.id)
+            await pb.collection('product_variants').update(variant.id, variantData)
           }
         }
       }
@@ -429,7 +398,7 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
       toast.success(product ? 'Produto atualizado com sucesso!' : 'Produto criado com sucesso!')
       onSuccess()
     } catch (err: any) {
-      toast.error('Erro ao salvar produto: ' + err.message)
+      toast.error('Erro ao salvar produto: ' + (err?.message || String(err)))
     } finally {
       setLoading(false)
     }
@@ -489,7 +458,7 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
             </SelectTrigger>
             <SelectContent>
               {categories.map((cat) => (
-                <SelectItem key={cat.id} value={cat.name}>
+                <SelectItem key={cat.name} value={cat.name}>
                   {cat.name}
                 </SelectItem>
               ))}
@@ -714,43 +683,6 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
         <div className="border-t pt-6 mt-6 opacity-60">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold">Tamanhos Antigos (Legado)</h3>
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => addSize('')}>
-                + Tamanho Legado
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-3">
-            {activeSizes.map((size) => (
-              <div key={size.id} className="flex gap-3 items-center">
-                <div className="flex-1">
-                  <Input
-                    placeholder="Nome (Ex: P, M, Tamanho Único)"
-                    value={size.size_name}
-                    onChange={(e) => updateSize(size.id, 'size_name', e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="w-24">
-                  <Input
-                    type="number"
-                    min="0"
-                    placeholder="Qtd"
-                    value={size.quantity}
-                    onChange={(e) => updateSize(size.id, 'quantity', e.target.value)}
-                    required
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => removeSize(size.id)}
-                >
-                  <Trash2 className="h-4 w-4 text-destructive" />
-                </Button>
-              </div>
-            ))}
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '@/lib/supabase/client'
 import { Loader2 } from 'lucide-react'
+import { getExchangePolicyCached } from '@/services/siteContent'
 
 const fallbackContent = `**Trocar ou devolver**
 
@@ -45,8 +45,6 @@ const formatPolicy = (text: string) => {
   return html
 }
 
-import { getExchangePolicyCached } from '@/services/siteContent'
-
 export default function TrocaDevolucao() {
   const [content, setContent] = useState<string>(() => {
     try {
@@ -82,7 +80,7 @@ export default function TrocaDevolucao() {
   }, [])
 
   return (
-    <div className="w-full pt-[100px] md:pt-[140px] pb-24 bg-[#FAFAFA] min-h-screen">
+    <div className="w-full pt-[100px] md:pt-[140px] pb-24 bg-[#FAFAFA] min-h-dvh">
       <div className="container mx-auto px-4 max-w-3xl">
         <h1 className="text-2xl md:text-4xl font-serif text-[#2D0B0B] mb-10 text-center uppercase tracking-[0.1em]">
           Trocas e Devoluções
