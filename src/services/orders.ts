@@ -54,26 +54,43 @@ export type Order = {
   expand?: { items?: OrderItem[] }
 }
 
+export type CreateOrderInput = {
+  customer_name: string
+  customer_email: string
+  customer_phone?: string
+  items: Array<{
+    product_name: string
+    product_image?: string
+    size?: string
+    color?: string
+    quantity: number
+    price: number
+  }>
+  shipping_address: Record<string, string>
+  subtotal: number
+  shipping_cost: number
+  total_amount: number
+  payment_method: string
+  status?: string
+  shipping_method?: string
+  delivery_days?: number | null
+  user?: string
+}
+
 // Normaliza um registro de orders do PocketBase no formato Order usado pela UI.
+// items e shipping_address chegam como JSON no próprio registro.
 export const mapOrder = (rec: any): Order => {
-  const raw = typeof rec.raw === 'function' ? undefined : rec
-  const items: OrderItem[] = (raw?.items || []).map((it: any) => {
-    const e = it.expand?.product
-    const firstImage =
-      Array.isArray(e?.photos) && e.photos.length
-        ? `${pb.baseUrl}/api/files/${e.collectionId}/${e.id}/${e.photos[0]}`
-        : null
-    return {
-      id: it.id,
-      quantity: it.quantity ?? 0,
-      price_at_purchase: it.price_at_purchase ?? it.price ?? 0,
-      product_id: it.product || null,
-      product_name: e?.name || it.product_name || null,
-      product_image: firstImage,
-      size: it.size || null,
-      color: it.color || null,
-    }
-  })
+  const items: OrderItem[] = (rec.items || []).map((it: any, idx: number) => ({
+    id: it.id || `item-${idx}`,
+    quantity: it.quantity ?? 0,
+    price_at_purchase: it.price ?? it.price_at_purchase ?? 0,
+    product_id: it.product_id || null,
+    product_name: it.product_name || null,
+    product_image: it.product_image || null,
+    size: it.size || null,
+    color: it.color || null,
+  }))
+  const addr = rec.shipping_address && typeof rec.shipping_address === 'object' ? rec.shipping_address : {}
   return {
     id: rec.id,
     created: rec.created,
@@ -83,22 +100,48 @@ export const mapOrder = (rec: any): Order => {
     customer_name: rec.customer_name,
     customer_email: rec.customer_email,
     customer_phone: rec.customer_phone,
-    user: rec.user,
+    user: rec.user || null,
     invoice_url: rec.invoice_url,
     tracking_code: rec.tracking_code,
     carrier_name: rec.carrier_name,
     shipping_method: rec.shipping_method,
     shipping_cost: rec.shipping_cost,
     delivery_days: rec.delivery_days,
-    shipping_zip_code: rec.shipping_zip_code,
-    shipping_street: rec.shipping_street,
-    shipping_number: rec.shipping_number,
-    shipping_complement: rec.shipping_complement,
-    shipping_neighborhood: rec.shipping_neighborhood,
-    shipping_city: rec.shipping_city,
-    shipping_state: rec.shipping_state,
+    shipping_zip_code: addr.zip_code || null,
+    shipping_street: addr.street || null,
+    shipping_number: addr.number || null,
+    shipping_complement: addr.complement || null,
+    shipping_neighborhood: addr.neighborhood || null,
+    shipping_city: addr.city || null,
+    shipping_state: addr.state || null,
     estimated_delivery_date: rec.estimated_delivery_date,
     items,
+  }
+}
+
+// Cria o pedido diretamente na coleção orders (items e shipping_address em JSON).
+// Convidado: user fica ausente e a regra create da collection permite anônimo.
+export async function createOrder(input: CreateOrderInput) {
+  try {
+    const payload: Record<string, any> = {
+      customer_name: input.customer_name,
+      customer_email: input.customer_email,
+      customer_phone: input.customer_phone || '',
+      items: input.items,
+      shipping_address: input.shipping_address,
+      subtotal: input.subtotal,
+      shipping_cost: input.shipping_cost,
+      total_amount: input.total_amount,
+      payment_method: input.payment_method,
+      status: input.status || 'pending',
+      shipping_method: input.shipping_method || 'A calcular',
+      delivery_days: input.delivery_days ?? 0,
+    }
+    if (input.user) payload.user = input.user
+    const rec = await pb.collection('orders').create(payload)
+    return rec
+  } catch (err) {
+    throw new Error(getErrorMessage(err))
   }
 }
 
@@ -106,10 +149,7 @@ const ORDER_SORT = '-created'
 
 export async function fetchOrder(orderId: string) {
   try {
-    const rec = await pb.collection('orders').getOne(orderId, {
-      expand: 'items.product',
-      requestKey: null,
-    })
+    const rec = await pb.collection('orders').getOne(orderId, { requestKey: null })
     return { data: mapOrder(rec) as unknown as Order, error: null }
   } catch (err) {
     return { data: null, error: { message: getErrorMessage(err) } }
@@ -120,7 +160,6 @@ export async function fetchAllOrders() {
   try {
     const recs = await pb.collection('orders').getFullList({
       sort: ORDER_SORT,
-      expand: 'items.product',
       requestKey: null,
     })
     return { data: recs.map(mapOrder) as unknown as Order[], error: null }
@@ -134,7 +173,6 @@ export async function fetchUserOrders(userId: string) {
     const recs = await pb.collection('orders').getFullList({
       sort: ORDER_SORT,
       filter: pb.filter('user = {:uid}', { uid: userId }),
-      expand: 'items.product',
       requestKey: null,
     })
     return { data: recs.map(mapOrder) as unknown as Order[], error: null }

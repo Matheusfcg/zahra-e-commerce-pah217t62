@@ -33,9 +33,9 @@
   ],
   "deployment": {
     "lastDevBuildRef": "610d309",
-    "lastProdBuildRef": "665caae",
-    "publishedAt": "2026-12-02T19:44:49.653Z",
-    "lastPublishedRef": "1127266"
+    "lastProdBuildRef": "af7c0f9",
+    "publishedAt": "2026-12-03T13:25:46.299Z",
+    "lastPublishedRef": "610d309"
   },
   "migrations": {
     "applied": [

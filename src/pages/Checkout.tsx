@@ -1,10 +1,9 @@
 import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
 import { ChevronRight, Lock, Copy, Loader2 } from 'lucide-react'
 import { useCart } from '@/contexts/CartContext'
 import { useAuth } from '@/hooks/use-auth'
 import { useCepLookup } from '@/hooks/use-cep-lookup'
-import { resendOrderEmail } from '@/services/orders'
+import { createOrder } from '@/services/orders'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,7 +12,7 @@ import { Separator } from '@/components/ui/separator'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { toast } from '@/hooks/use-toast'
 import { generatePixPayload } from '@/lib/pix'
-import { supabase } from '@/lib/supabase/client'
+import { getSiteContentCached } from '@/services/siteContent'
 import { useCartProductImages } from '@/hooks/use-cart-images'
 import { ProgressiveImage } from '@/components/ui/ProgressiveImage'
 import { optimizeImage } from '@/lib/image'
@@ -31,16 +30,16 @@ const Checkout = () => {
 
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [cep, setCep] = useState('')
-  const [shippingOptions, setShippingOptions] = useState<any[]>([])
-  const [isCalculatingShipping, setIsCalculatingShipping] = useState(false)
-  const [selectedShipping, setSelectedShipping] = useState<any>(null)
+  const [isCalculatingShipping] = useState(false)
+  const [shippingMethod, setShippingMethod] = useState('A calcular')
+  const [deliveryDays, setDeliveryDays] = useState<number | null>(null)
+  const [shippingCost, setShippingCost] = useState(0)
   const { isLoading: isCepLoading, error: cepError, lookup: lookupCep } = useCepLookup()
   const [cepNotFound, setCepNotFound] = useState(false)
 
-  const shipping = selectedShipping ? parseFloat(selectedShipping.price) : 0
-  const total = subtotal + shipping
+  const total = subtotal + shippingCost
 
-  const [paymentMethod, setPaymentMethod] = useState<'credit' | 'pix'>('credit')
+  const [paymentMethod, setPaymentMethod] = useState<'credit' | 'pix'>('pix')
   const [guestEmail, setGuestEmail] = useState('')
   const [pixPayload, setPixPayload] = useState('')
   const [isGeneratingPix, setIsGeneratingPix] = useState(false)
@@ -60,32 +59,40 @@ const Checkout = () => {
   const [addressCity, setAddressCity] = useState('')
   const [addressState, setAddressState] = useState('')
 
-  const userEmail = session?.user?.email
-  const userId = session?.user?.id
-  const displayEmail = userEmail || guestEmail || 'Convidado'
-=======
-  const userEmail = user?.email
-  const userId = user?.id
-  const displayEmail = userEmail || guestEmail || ''
+  const [firstName, setFirstName] = useState('')
+  const [lastName, setLastName] = useState('')
+  const [phone, setPhone] = useState('')
+
+  const userEmail = user?.email || ''
+  const userId = user?.id || ''
+  const displayEmail = userEmail || guestEmail
+
   const imagesMap = useCartProductImages(items)
-        .select(
-          'full_name, document_number, phone, zip_code, street, number, complement, neighborhood, city, state',
-        )
-        .eq('id', userId)
-        .single()
-        .then(({ data }) => {
-          if (data) {
-            setProfile(data)
-            if (data.zip_code) setCep(data.zip_code)
-            if (data.street) setAddressStreet(data.street)
-            if (data.number) setAddressNumber(data.number)
-            if (data.complement) setAddressComplement(data.complement)
-            if (data.neighborhood) setAddressNeighborhood(data.neighborhood)
-            if (data.city) setAddressCity(data.city)
-            if (data.state) setAddressState(data.state)
-          }
-        })
-    }
+
+  // Carrega endereço salvo do usuário logado (registro users do PocketBase)
+  useEffect(() => {
+    if (!userId) return
+    pb.collection('users')
+      .getOne(userId)
+      .then((rec: any) => {
+        const addr = rec?.shipping_address
+        if (addr && typeof addr === 'object') {
+          if (addr.zip_code) setCep(addr.zip_code)
+          if (addr.street) setAddressStreet(addr.street)
+          if (addr.number) setAddressNumber(addr.number)
+          if (addr.complement) setAddressComplement(addr.complement)
+          if (addr.neighborhood) setAddressNeighborhood(addr.neighborhood)
+          if (addr.city) setAddressCity(addr.city)
+          if (addr.state) setAddressState(addr.state)
+        }
+        if (rec?.name) {
+          const parts = String(rec.name).trim().split(' ')
+          if (!firstName && parts[0]) setFirstName(parts[0])
+          if (!lastName && parts.length > 1) setLastName(parts.slice(1).join(' '))
+        }
+      })
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId])
 
   const handleCepLookup = async (rawCep: string) => {
@@ -111,6 +118,7 @@ const Checkout = () => {
     if (clean.length === 8) {
       handleCepLookup(cep)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cep])
 
   useEffect(() => {
@@ -161,26 +169,20 @@ const Checkout = () => {
   }, [step])
 
   useEffect(() => {
-    supabase
-      .from('site_content')
-      .select('*')
-      .eq('section_key', 'pix_details')
-      .single()
-      .then(({ data }) => {
-        if (data && data.content_value) {
+    getSiteContentCached()
+      .then((contentMap) => {
+        const raw = contentMap?.pix_details
+        if (raw) {
           try {
-            const parsed = JSON.parse(data.content_value)
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
             setPixDetails((prev) => ({ ...prev, ...parsed }))
           } catch {
             /* intentionally ignored */
           }
         }
       })
+      .catch(() => {})
   }, [])
-
-  const [firstName, setFirstName] = useState('')
-  const [lastName, setLastName] = useState('')
-  const [phone, setPhone] = useState('')
 
   const handleGeneratePix = async () => {
     if (items.length === 0) {
@@ -216,103 +218,48 @@ const Checkout = () => {
     }
 
     try {
-      // Create Order
-      const customerName =
-        profile?.full_name || (firstName ? `${firstName} ${lastName}` : 'Cliente')
+      // Create Order via PocketBase (items e endereço em JSON, um único registro)
+      const customerName = firstName || lastName ? `${firstName} ${lastName}`.trim() : 'Cliente'
       const customerEmail = displayEmail
-      const customerPhone = profile?.phone || phone
+      const customerPhone = phone
 
-      const { data: order, error: orderError } = await supabase
-        .from('orders')
-        .insert({
-          user_id: userId || null,
-          customer_name: customerName,
-          customer_email: customerEmail,
-          customer_phone: customerPhone,
-          total_amount: total,
-          status: 'pending',
-          payment_method: 'pix',
-          shipping_zip_code: cep,
-          shipping_street: addressStreet,
-          shipping_number: addressNumber,
-          shipping_complement: addressComplement || null,
-          shipping_neighborhood: addressNeighborhood,
-          shipping_city: addressCity,
-          shipping_state: addressState,
-          shipping_method: selectedShipping
-            ? `${selectedShipping.company?.name || ''} - ${selectedShipping.name}`
-            : null,
-          shipping_cost: shipping,
-          delivery_days: selectedShipping ? parseInt(selectedShipping.delivery_time) || null : null,
-        } as any)
-        .select()
-        .single()
-
-      if (orderError) throw orderError
-
-      setCreatedOrderId(order.id)
-
-      // Insert Items
       const orderItems = items.map((item: any) => ({
-        order_id: order.id,
-        product_id: item.id,
+        product_name: item.name,
+        product_image: item.image || '',
+        size: item.size || '',
+        color: item.color || '',
         quantity: item.quantity,
-        price_at_purchase: item.price,
-        size_name: item.size,
-        color_name: item.color,
+        price: item.price,
       }))
 
-      const { error: itemsError } = await supabase.from('order_items').insert(orderItems)
-
-      if (itemsError) throw itemsError
-
-      if (userId && cep) {
-        await supabase
-          .from('user_profiles')
-          .update({
-            zip_code: cep,
-            street: addressStreet,
-            number: addressNumber,
-            complement: addressComplement || null,
-            neighborhood: addressNeighborhood,
-            city: addressCity,
-            state: addressState,
-          })
-          .eq('id', userId)
+      const shippingAddress = {
+        zip_code: cep,
+        street: addressStreet,
+        number: addressNumber,
+        complement: addressComplement,
+        neighborhood: addressNeighborhood,
+        city: addressCity,
+        state: addressState,
       }
 
+      const order = await createOrder({
+        customer_name: customerName,
+        customer_email: customerEmail,
+        customer_phone: customerPhone,
+        items: orderItems,
+        shipping_address: shippingAddress,
+        subtotal,
+        shipping_cost: shippingCost,
+        total_amount: total,
+        payment_method: 'pix',
+        status: 'pending',
+        shipping_method: shippingMethod,
+        delivery_days: deliveryDays,
+        ...(userId ? { user: userId } : {}),
+      })
+
+      setCreatedOrderId(order.id)
       clearCart()
-
-      // Trigger Edge Function Notification Asynchronously with error tracking and retry
-      const triggerOrderNotification = (attempt = 1) => {
-        supabase.functions
-          .invoke('process-order-notifications', {
-            body: {
-              order_id: order.id,
-              event_type: 'order_created',
-            },
-          })
-          .then(({ data, error }) => {
-            if (error || (data && data.success === false)) {
-              console.warn(
-                `Falha no envio de confirmação (tentativa ${attempt}):`,
-                error || data?.error,
-              )
-              if (attempt < 2) {
-                setTimeout(() => triggerOrderNotification(attempt + 1), 2500)
-              }
-            } else {
-              console.log('E-mail de confirmação enviado com sucesso.')
-            }
-          })
-          .catch((err) => {
-            console.error('Edge function trigger error:', err)
-            if (attempt < 2) {
-              setTimeout(() => triggerOrderNotification(attempt + 1), 2500)
-            }
-          })
-      }
-      triggerOrderNotification()
 
       // Update UI for PIX Flow
       const payload = generatePixPayload({
@@ -339,7 +286,7 @@ const Checkout = () => {
       }
       toast({
         title: 'Erro ao gerar Pix',
-        description: error.message || 'Falha ao processar o pedido. Tente novamente.',
+        description: error?.message || 'Falha ao processar o pedido. Tente novamente.',
         variant: 'destructive',
       })
     } finally {
@@ -353,11 +300,11 @@ const Checkout = () => {
     }
     window.addEventListener('RETRY_PIX_FLOW', handleRetryPix)
     return () => window.removeEventListener('RETRY_PIX_FLOW', handleRetryPix)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     items,
     subtotal,
     total,
-    profile,
     firstName,
     lastName,
     phone,
@@ -407,12 +354,6 @@ const Checkout = () => {
                   {userEmail ? (
                     <div className="space-y-4">
                       <p className="text-sm font-medium">Você está logado como: {userEmail}</p>
-                      {profile?.full_name && (
-                        <p className="text-sm text-muted-foreground">Nome: {profile.full_name}</p>
-                      )}
-                      {profile?.phone && (
-                        <p className="text-sm text-muted-foreground">Telefone: {profile.phone}</p>
-                      )}
                       <Button className="w-full rounded-none h-12 mt-4" onClick={() => setStep(2)}>
                         Continuar para Entrega
                       </Button>
@@ -424,6 +365,7 @@ const Checkout = () => {
                         <Input
                           id="email"
                           type="email"
+                          autoComplete="email"
                           value={guestEmail}
                           onChange={(e) => setGuestEmail(e.target.value)}
                           placeholder="seu@email.com"
@@ -435,6 +377,7 @@ const Checkout = () => {
                           <Label htmlFor="firstName">Nome</Label>
                           <Input
                             id="firstName"
+                            autoComplete="given-name"
                             value={firstName}
                             onChange={(e) => setFirstName(e.target.value)}
                             className="rounded-none h-12"
@@ -444,6 +387,7 @@ const Checkout = () => {
                           <Label htmlFor="lastName">Sobrenome</Label>
                           <Input
                             id="lastName"
+                            autoComplete="family-name"
                             value={lastName}
                             onChange={(e) => setLastName(e.target.value)}
                             className="rounded-none h-12"
@@ -453,6 +397,8 @@ const Checkout = () => {
                           <Label htmlFor="phone">Telefone</Label>
                           <Input
                             id="phone"
+                            type="tel"
+                            autoComplete="tel"
                             value={phone}
                             onChange={(e) => setPhone(e.target.value)}
                             placeholder="(11) 99999-9999"
@@ -467,7 +413,7 @@ const Checkout = () => {
                   )}
                 </div>
               ) : (
-                <p className="text-muted-foreground text-sm">{displayEmail}</p>
+                <p className="text-muted-foreground text-sm">{displayEmail || 'Convidado'}</p>
               )}
             </div>
 
@@ -488,6 +434,7 @@ const Checkout = () => {
                     <div className="flex gap-2">
                       <Input
                         id="cep"
+                        inputMode="numeric"
                         value={cep}
                         onChange={(e) => {
                           let value = e.target.value.replace(/\D/g, '')
@@ -514,113 +461,29 @@ const Checkout = () => {
                     {cepError && !cepNotFound && (
                       <p className="text-sm text-amber-600 mt-1">{cepError}</p>
                     )}
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-12 rounded-none"
-                        onClick={async () => {
-                          if (!cep || cep.replace(/\D/g, '').length !== 8) {
-                            toast({ title: 'CEP inválido', variant: 'destructive' })
-                            return
-                          }
-                          setIsCalculatingShipping(true)
-                          setShippingOptions([])
-                          setSelectedShipping(null)
-                          try {
-                            const { data, error } = await supabase.functions.invoke(
-                              'melhor-envio-quote',
-                              {
-                                body: { cep, items },
-                              },
-                            )
-                            if (error) throw error
-                            if (data?.error) throw new Error(data.error)
-                            if (data?.quotes && data.quotes.length > 0) {
-                              setShippingOptions(data.quotes)
-                              setSelectedShipping(data.quotes[0])
-                            } else {
-                              toast({
-                                title: 'Nenhuma opção de frete encontrada',
-                                description:
-                                  'Não foi possível encontrar opções de entrega para este CEP.',
-                                variant: 'destructive',
-                              })
-                            }
-                          } catch (err: any) {
-                            console.error('Shipping calculation error:', err)
-                            const errMsg = err?.message || ''
-                            const isNotConfigured =
-                              errMsg.includes('não configurado') ||
-                              errMsg.includes('expirada') ||
-                              errMsg.includes('reconecte')
-                            toast({
-                              title: isNotConfigured
-                                ? 'Frete não configurado'
-                                : 'Serviço de entrega temporariamente indisponível',
-                              description: isNotConfigured
-                                ? 'O administrador precisa configurar a integração com Melhor Envio.'
-                                : 'Por favor, entre em contato com o suporte.',
-                              variant: 'destructive',
-                            })
-                            setShippingOptions([])
-                            setSelectedShipping(null)
-                          } finally {
-                            setIsCalculatingShipping(false)
-                          }
-                        }}
-                        disabled={isCalculatingShipping}
-                      >
-                        {isCalculatingShipping ? 'Calculando...' : 'Calcular'}
-                      </Button>
-                    </div>
                   </div>
 
-                  {shippingOptions.length > 0 && (
-                    <div className="space-y-4 py-4 animate-fade-in">
-                      <Label>Opções de Frete</Label>
-                      <RadioGroup
-                        value={selectedShipping?.id?.toString()}
-                        onValueChange={(val) => {
-                          const option = shippingOptions.find((o) => o.id.toString() === val)
-                          if (option) setSelectedShipping(option)
-                        }}
-                      >
-                        {shippingOptions.map((option) => (
-                          <div
-                            key={option.id}
-                            className="flex items-center justify-between space-x-2 border p-4"
-                          >
-                            <div className="flex items-center space-x-2">
-                              <RadioGroupItem
-                                value={option.id.toString()}
-                                id={`shipping-${option.id}`}
-                              />
-                              <Label
-                                htmlFor={`shipping-${option.id}`}
-                                className="font-medium cursor-pointer"
-                              >
-                                {option.company?.name || 'Transportadora'} - {option.name}
-                              </Label>
-                            </div>
-                            <div className="text-right">
-                              <p className="font-medium">
-                                R$ {parseFloat(option.price).toFixed(2).replace('.', ',')}
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                Prazo: {option.delivery_time} dias
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </RadioGroup>
+                  <div className="flex items-center justify-between border p-4 text-sm">
+                    <div>
+                      <p className="font-medium">Frete</p>
+                      <p className="text-xs text-muted-foreground">
+                        {deliveryDays
+                          ? `Prazo estimado: ${deliveryDays} dias`
+                          : 'Valor calculado após a confirmação do pedido'}
+                      </p>
                     </div>
-                  )}
+                    <p className="font-medium">
+                      {shippingCost > 0
+                        ? `R$ ${shippingCost.toFixed(2).replace('.', ',')}`
+                        : 'A calcular'}
+                    </p>
+                  </div>
 
                   <div className="space-y-2">
                     <Label htmlFor="address">Rua *</Label>
                     <Input
                       id="address"
+                      autoComplete="address-line1"
                       value={addressStreet}
                       onChange={(e) => setAddressStreet(e.target.value)}
                       disabled={isCepLoading}
@@ -632,6 +495,8 @@ const Checkout = () => {
                       <Label htmlFor="number">Número *</Label>
                       <Input
                         id="number"
+                        inputMode="numeric"
+                        autoComplete="off"
                         value={addressNumber}
                         onChange={(e) => setAddressNumber(e.target.value)}
                         className="rounded-none h-12"
@@ -641,6 +506,7 @@ const Checkout = () => {
                       <Label htmlFor="complement">Complemento</Label>
                       <Input
                         id="complement"
+                        autoComplete="off"
                         value={addressComplement}
                         onChange={(e) => setAddressComplement(e.target.value)}
                         className="rounded-none h-12"
@@ -867,14 +733,14 @@ const Checkout = () => {
                   <span className="text-muted-foreground">Subtotal</span>
                   <span>R$ {subtotal.toFixed(2).replace('.', ',')}</span>
                 </div>
-                {selectedShipping && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Frete</span>
-                    <span className="text-green-600 font-medium">
-                      {shipping === 0 ? 'Grátis' : `R$ ${shipping.toFixed(2).replace('.', ',')}`}
-                    </span>
-                  </div>
-                )}
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Frete</span>
+                  <span className="text-green-600 font-medium">
+                    {shippingCost === 0
+                      ? 'A calcular'
+                      : `R$ ${shippingCost.toFixed(2).replace('.', ',')}`}
+                  </span>
+                </div>
                 <Separator className="my-2" />
                 <div className="flex justify-between text-base font-medium">
                   <span>Total</span>

@@ -16,7 +16,10 @@ export default function FavoritesPage() {
     if (user) {
       setIsLoading(true)
       getFavorites(user.id)
-        .then(setFavorites)
+        .then((res) => {
+          if (res.error) throw new Error(res.error.message)
+          setFavorites(res.data || [])
+        })
         .catch(console.error)
         .finally(() => setIsLoading(false))
     } else {
@@ -67,7 +70,7 @@ export default function FavoritesPage() {
             {displayFavorites.map((favorite) => (
               <ProductCard
                 key={favorite.id}
-                product={favorite.products}
+                product={favorite.product}
                 isFavorite={favIds.has(favorite.product_id)}
                 onToggleFavorite={toggleFavorite}
               />

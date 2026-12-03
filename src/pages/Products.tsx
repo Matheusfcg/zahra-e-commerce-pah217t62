@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { getProducts, type Product } from '@/services/products'
+import { getCategoriesCached } from '@/services/siteContent'
 import { Loader2 } from 'lucide-react'
 import { ProductCard } from '@/components/ProductCard'
 import { useFavorites } from '@/hooks/use-favorites'
-import { supabase } from '@/lib/supabase/client'
 
 export default function ProductsPage() {
   const [searchParams] = useSearchParams()
@@ -32,43 +32,42 @@ export default function ProductsPage() {
     description: string | null
   } | null>(null)
 
+  const getTextFor = (map: Record<string, string>, key: string, fallback: string | null) =>
+    map[key] || fallback
+
   const activeCategory = category || searchParams.get('categoria')
 
   useEffect(() => {
     let isMounted = true
     setIsLoading(true)
 
-    const fetchCategoryInfo = activeCategory
-      ? supabase
-          .from('categories')
-          .select('name, description')
-          .ilike('name', activeCategory)
-          .maybeSingle()
-      : Promise.resolve({ data: null })
-
-    import('@/services/siteContent').then(({ getSiteContentCached }) => {
-      Promise.all([
-        getProducts(activeCategory || undefined, promotion === 'true'),
-        getSiteContentCached(),
-        fetchCategoryInfo,
-      ])
-        .then(([productsData, contentMap, categoryResponse]) => {
-          if (!isMounted) return
-          setProducts(productsData || [])
-          if (contentMap && Object.keys(contentMap).length > 0) {
-            setSiteContent(contentMap)
-          }
-          if (categoryResponse?.data) {
-            setCurrentCategoryInfo(categoryResponse.data)
-          } else {
-            setCurrentCategoryInfo(null)
-          }
-        })
-        .catch(console.error)
-        .finally(() => {
-          if (isMounted) setIsLoading(false)
-        })
-    })
+    Promise.all([
+      getProducts(activeCategory || undefined, promotion === 'true'),
+      getSiteContentCached(),
+      getCategoriesCached(),
+    ])
+      .then(([productsData, contentMap, categories]) => {
+        if (!isMounted) return
+        setProducts(productsData || [])
+        if (contentMap && Object.keys(contentMap).length > 0) {
+          setSiteContent(contentMap)
+        }
+        const match = (categories || []).find(
+          (name: string) => name.toLowerCase() === (activeCategory || '').toLowerCase(),
+        )
+        setCurrentCategoryInfo(
+          match
+            ? {
+                name: match,
+                description: getTextFor(siteContent, `tab_name_${match}`, null),
+              }
+            : null,
+        )
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (isMounted) setIsLoading(false)
+      })
 
     return () => {
       isMounted = false

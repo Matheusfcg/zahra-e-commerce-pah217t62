@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/use-auth'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
 import { toast } from 'sonner'
 import { Loader2, CheckCircle2, XCircle } from 'lucide-react'
 
@@ -27,7 +27,7 @@ function markCodeAsProcessed(code: string) {
 }
 
 export default function ShippingCallback() {
-  const { session, loading } = useAuth()
+  const { user, loading } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [status, setStatus] = useState<CallbackStatus>('waiting')
@@ -79,7 +79,7 @@ export default function ShippingCallback() {
       return
     }
 
-    if (!session) {
+    if (!user) {
       setStatus('error')
       setErrorMessage('Sessão de autenticação não encontrada. Faça login novamente.')
       toast.error('Falha na integração: Sessão de autenticação não encontrada.')
@@ -94,24 +94,13 @@ export default function ShippingCallback() {
 
     const redirectUri = `${window.location.origin}/shipping-callback`
 
-    supabase.functions
-      .invoke('melhor-envio-token-exchange', {
-        body: { code, redirect_uri: redirectUri },
-      })
-      .then(async ({ data, error: invokeError }) => {
-        if (invokeError) {
-          let errorMsg = invokeError.message || 'Erro ao contatar o servidor'
-          try {
-            if (invokeError.context) {
-              const ctx = await invokeError.context.json()
-              if (ctx.error) errorMsg = ctx.error
-            }
-          } catch (_) {
-            // fallback to default message
-          }
-          throw new Error(errorMsg)
-        }
-
+    // A troca do código por token acontece server-side (hook PocketBase),
+    // que também grava o token nas configurações da loja.
+    pb.send('/api/meyves/shipping/token-exchange', {
+      method: 'POST',
+      body: { code, redirect_uri: redirectUri },
+    })
+      .then((data: any) => {
         if (data?.error) {
           throw new Error(data.error)
         }
@@ -129,7 +118,7 @@ export default function ShippingCallback() {
         exchangeAttempted.current = false
         scheduleRedirect(4000)
       })
-  }, [code, oauthError, oauthErrorDescription, session, loading, navigate])
+  }, [code, oauthError, oauthErrorDescription, user, loading, navigate])
 
   if (loading) {
     return (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/use-auth'
-import { fetchUserOrders } from '@/services/orders'
+import { fetchUserOrders, type Order, getStatusLabel } from '@/services/orders'
 import {
   Loader2,
   Package,

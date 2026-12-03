@@ -688,7 +688,7 @@ export function AdminOrders() {
                       </div>
                       <p className="text-sm font-semibold text-[#2D0B0B]">
                         R${' '}
-                        {Number(item.price * item.quantity)
+                        {Number((item.price_at_purchase ?? 0) * item.quantity)
                           .toFixed(2)
                           .replace('.', ',')}
                       </p>
