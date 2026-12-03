@@ -148,8 +148,8 @@ export default function Orders() {
                       Pedido realizado em
                     </p>
                     <p className="font-medium text-sm">
-                      {new Date(order.created_at).toLocaleDateString('pt-BR')} às{' '}
-                      {new Date(order.created_at).toLocaleTimeString('pt-BR', {
+                      {new Date(order.created).toLocaleDateString('pt-BR')} às{' '}
+                      {new Date(order.created).toLocaleTimeString('pt-BR', {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
@@ -191,14 +191,9 @@ export default function Orders() {
                     </Button>
                   </div>
                   <div className="space-y-4">
-                    {order.order_items.map((item, idx) => {
-                      let imageUrl = 'https://img.usecurling.com/p/200/200?q=clothing'
-                      if (
-                        item.products?.product_images &&
-                        item.products.product_images.length > 0
-                      ) {
-                        imageUrl = item.products.product_images[0].url
-                      }
+                    {order.items.map((item, idx) => {
+                      const imageUrl =
+                        item.product_image || 'https://img.usecurling.com/p/200/200?q=clothing'
                       return (
                         <div key={idx} className="flex items-start gap-4">
                           <div className="w-16 h-20 bg-muted shrink-0 rounded overflow-hidden">
@@ -209,7 +204,7 @@ export default function Orders() {
                                 quality: 80,
                                 format: 'webp',
                               })}
-                              alt={item.products?.name || 'Produto'}
+                              alt={item.product_name || 'Produto'}
                               loading="lazy"
                               decoding="async"
                               width={64}
@@ -220,14 +215,14 @@ export default function Orders() {
                           </div>
                           <div className="flex-1 min-w-0">
                             <Link
-                              to={`/product/${item.product_id}`}
+                              to={`/product/${item.product_id || ''}`}
                               className="font-medium text-sm hover:underline hover:text-primary transition-colors line-clamp-1"
                             >
-                              {item.products?.name || 'Produto indisponível'}
+                              {item.product_name || 'Produto indisponível'}
                             </Link>
                             <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-muted-foreground">
-                              {item.color_name && <span>Cor: {item.color_name}</span>}
-                              {item.size_name && <span>Tam: {item.size_name}</span>}
+                              {item.color && <span>Cor: {item.color}</span>}
+                              {item.size && <span>Tam: {item.size}</span>}
                               <span>Qtd: {item.quantity}</span>
                             </div>
                             <div className="mt-2 text-sm font-medium">
@@ -307,7 +302,7 @@ export default function Orders() {
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div>
                   <span className="text-muted-foreground">Data:</span>{' '}
-                  {new Date(selectedOrder.created_at).toLocaleDateString('pt-BR')}
+                  {new Date(selectedOrder.created).toLocaleDateString('pt-BR')}
                 </div>
                 <div>
                   <span className="text-muted-foreground">Pagamento:</span>{' '}
@@ -398,12 +393,12 @@ export default function Orders() {
               <div>
                 <h4 className="text-sm font-semibold mb-3 uppercase tracking-wide">Itens</h4>
                 <div className="space-y-3">
-                  {selectedOrder.order_items.map((item, i) => (
+                  {selectedOrder.items.map((item, i) => (
                     <div key={i} className="flex gap-3 items-center">
                       <div className="w-12 h-12 bg-muted rounded overflow-hidden shrink-0">
-                        {item.products?.product_images?.[0]?.url && (
+                        {item.product_image && (
                           <ProgressiveImage
-                            src={optimizeImage(item.products.product_images[0].url, {
+                            src={optimizeImage(item.product_image, {
                               width: 96,
                               height: 96,
                               quality: 80,
@@ -421,12 +416,12 @@ export default function Orders() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium truncate">
-                          {item.products?.name || 'Produto indisponível'}
+                          {item.product_name || 'Produto indisponível'}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Qtd: {item.quantity}
-                          {item.size_name ? ` | Tam: ${item.size_name}` : ''}
-                          {item.color_name ? ` | Cor: ${item.color_name}` : ''}
+                          {item.size ? ` | Tam: ${item.size}` : ''}
+                          {item.color ? ` | Cor: ${item.color}` : ''}
                         </p>
                       </div>
                       <p className="text-sm font-medium">

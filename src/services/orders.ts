@@ -90,7 +90,8 @@ export const mapOrder = (rec: any): Order => {
     size: it.size || null,
     color: it.color || null,
   }))
-  const addr = rec.shipping_address && typeof rec.shipping_address === 'object' ? rec.shipping_address : {}
+  const addr =
+    rec.shipping_address && typeof rec.shipping_address === 'object' ? rec.shipping_address : {}
   return {
     id: rec.id,
     created: rec.created,

@@ -30,10 +30,11 @@ const Checkout = () => {
 
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [cep, setCep] = useState('')
-  const [isCalculatingShipping] = useState(false)
-  const [shippingMethod, setShippingMethod] = useState('A calcular')
-  const [deliveryDays, setDeliveryDays] = useState<number | null>(null)
-  const [shippingCost, setShippingCost] = useState(0)
+  // Frete via Melhor Envio não existe neste banco: tratado como opcional,
+  // sempre "A calcular" — a compra nunca é bloqueada por frete.
+  const shippingMethod = 'A calcular'
+  const deliveryDays: number | null = null
+  const shippingCost = 0
   const { isLoading: isCepLoading, error: cepError, lookup: lookupCep } = useCepLookup()
   const [cepNotFound, setCepNotFound] = useState(false)
 
@@ -735,11 +736,7 @@ const Checkout = () => {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Frete</span>
-                  <span className="text-green-600 font-medium">
-                    {shippingCost === 0
-                      ? 'A calcular'
-                      : `R$ ${shippingCost.toFixed(2).replace('.', ',')}`}
-                  </span>
+                  <span className="text-green-600 font-medium">A calcular</span>
                 </div>
                 <Separator className="my-2" />
                 <div className="flex justify-between text-base font-medium">

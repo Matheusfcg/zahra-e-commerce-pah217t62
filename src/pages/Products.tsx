@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { getProducts, type Product } from '@/services/products'
-import { getCategoriesCached } from '@/services/siteContent'
+import { getCategoriesCached, getSiteContentCached } from '@/services/siteContent'
 import { Loader2 } from 'lucide-react'
 import { ProductCard } from '@/components/ProductCard'
 import { useFavorites } from '@/hooks/use-favorites'
