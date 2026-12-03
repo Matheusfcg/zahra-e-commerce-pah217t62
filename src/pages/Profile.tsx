@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '@/hooks/use-auth'
 import { useCepLookup } from '@/hooks/use-cep-lookup'
-import { supabase } from '@/lib/supabase/client'
+import pb from '@/lib/pocketbase/client'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -32,25 +33,24 @@ export default function Profile() {
       setLoading(false)
       return
     }
-    supabase
-      .from('user_profiles')
-      .select('*')
-      .eq('id', user.id)
-      .single()
-      .then(({ data }: { data: any }) => {
-        if (data) {
-          setFullName(data.full_name || '')
-          setPhone(data.phone || '')
-          setBirthDate(data.birth_date || '')
-          setDocumentNumber(data.document_number || '')
-          setZipCode(data.zip_code || '')
-          setStreet(data.street || '')
-          setNumber(data.number || '')
-          setComplement(data.complement || '')
-          setNeighborhood(data.neighborhood || '')
-          setCity(data.city || '')
-          setState(data.state || '')
-        }
+    pb.collection('users')
+      .getOne(user.id)
+      .then((rec) => {
+        setFullName(rec.name || '')
+        setPhone(rec.phone || '')
+        setBirthDate(rec.birth_date || '')
+        setDocumentNumber(rec.document_number || '')
+        setZipCode(rec.zip_code || '')
+        setStreet(rec.street || '')
+        setNumber(rec.number || '')
+        setComplement(rec.complement || '')
+        setNeighborhood(rec.neighborhood || '')
+        setCity(rec.city || '')
+        setState(rec.state || '')
+        setLoading(false)
+      })
+      .catch((err) => {
+        console.warn('[Profile] Falha ao carregar perfil:', getErrorMessage(err))
         setLoading(false)
       })
   }, [user])
@@ -102,12 +102,11 @@ export default function Profile() {
       return
     }
     setSaving(true)
-    const { error } = await supabase
-      .from('user_profiles')
-      .update({
-        full_name: fullName,
+    try {
+      await pb.collection('users').update(user.id, {
+        name: fullName,
         phone,
-        birth_date: birthDate || null,
+        birth_date: birthDate || '',
         document_number: documentNumber,
         zip_code: zipCode,
         street,
@@ -116,10 +115,16 @@ export default function Profile() {
         neighborhood,
         city,
         state,
-      } as any)
-      .eq('id', user.id)
-    if (error) toast({ title: 'Erro ao salvar', variant: 'destructive' })
-    else toast({ title: 'Perfil atualizado com sucesso!' })
+      })
+      // Sincroniza o registro em cache do authStore (Header etc. leem dele)
+      pb.collection('users')
+        .authRefresh()
+        .catch(() => {})
+      toast({ title: 'Perfil atualizado com sucesso!' })
+    } catch (err) {
+      console.warn('[Profile] Erro ao salvar perfil:', getErrorMessage(err))
+      toast({ title: 'Erro ao salvar', variant: 'destructive' })
+    }
     setSaving(false)
   }
 
