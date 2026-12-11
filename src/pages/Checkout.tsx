@@ -716,7 +716,8 @@ const Checkout = () => {
                       <div className="flex-1">
                         <p className="text-sm font-medium">{item.name}</p>
                         <p className="text-xs text-muted-foreground">
-                          Cor: {item.color} | Tam: {item.size} | Qtd: {item.quantity}
+                          {item.color ? `Cor: ${item.color} | ` : ''}Tam: {item.size} | Qtd:{' '}
+                          {item.quantity}
                         </p>
                         <p className="text-sm font-medium mt-1">
                           R$ {(item.price * item.quantity).toFixed(2).replace('.', ',')}

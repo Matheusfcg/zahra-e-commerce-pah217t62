@@ -91,7 +91,7 @@ export function CartDrawer() {
                           </button>
                         </div>
                         <p className="text-xs text-muted-foreground mt-1">
-                          Cor: {item.color} | Tam: {item.size}
+                          {item.color ? `Cor: ${item.color} | ` : ''}Tam: {item.size}
                         </p>
                         <p className="font-medium mt-2">
                           R$ {item.price.toFixed(2).replace('.', ',')}

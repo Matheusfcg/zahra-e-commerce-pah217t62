@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import {
   getProductBySlug,
   normColorName,
+  colorLikeSize,
   type Product,
   type ProductColor,
   type ProductVariant,
@@ -40,6 +41,19 @@ function getImageUrl(url?: string) {
 // Todo o cálculo de estoque usa apenas as linhas que têm tamanho preenchido.
 const stockVariantsOf = (p: Product | null): ProductVariant[] =>
   ((p?.product_variants || []) as ProductVariant[]).filter((v) => (v.size_name || '').trim() !== '')
+
+// Linhas que carregam COR (também aceita a cor gravada no campo size pela migração,
+// ex.: color vazio + size "Marrom café"). Inclui linhas com tamanho E cor, como
+// size "44" + color "Jeans" — essa variante tem estoque e deve aparecer na grade.
+const colorVariantsOf = (p: Product | null): ProductVariant[] =>
+  ((p?.product_variants || []) as ProductVariant[]).filter(
+    (v) => (v.color_name || '').trim() !== '',
+  )
+
+// Cor da linha de variante: campo color OU cor gravada no campo size (migração).
+// Comparação sempre case-insensitive via normColorName.
+const lineColorOf = (v: ProductVariant): string =>
+  normColorName(v.color_name) || colorLikeSize(v.size_name).toLowerCase()
 
 const ProductPage = () => {
   const { id } = useParams()
@@ -72,11 +86,10 @@ const ProductPage = () => {
             if (totalQty > 0 && (!hasVariants || variantsTotalStock === 0)) {
               availableColor = data.product_colors[0]
             } else if (hasVariants) {
-              // Tenta achar cor com variantes com estoque > 0
+              // Tenta achar cor com variantes com estoque > 0 (inclui cor gravada no campo size)
               availableColor = data.product_colors.find((c) =>
                 stockVariantsOf(data).some(
-                  (v) =>
-                    normColorName(v.color_name) === normColorName(c.name) && (v.quantity || 0) > 0,
+                  (v) => lineColorOf(v) === normColorName(c.name) && (v.quantity || 0) > 0,
                 ),
               )
               // Se nenhuma cor tiver estoque nas variantes mas totalQty > 0
@@ -85,7 +98,15 @@ const ProductPage = () => {
               }
             }
 
-            setSelectedColor(availableColor || data.product_colors[0])
+            // Grade mista (linhas com cor e linhas sem cor, ex.: 40/44 sem cor + 44
+            // "Jeans"): cor é OPCIONAL — não pré-seleciona para não travar o tamanho.
+            // Grade toda colorida (ex.: Conj. Dominique): mantém cor pré-selecionada.
+            const colorLines = stockVariantsOf(data).filter((v) => lineColorOf(v) !== '')
+            const mixedGrade =
+              colorLines.length > 0 && colorLines.length < stockVariantsOf(data).length
+            if (!mixedGrade) {
+              setSelectedColor(availableColor || data.product_colors[0])
+            }
           }
         })
         .catch(console.error)
@@ -96,7 +117,7 @@ const ProductPage = () => {
   useEffect(() => {
     setSelectedSize('')
     setQuantity(1)
-  }, [selectedColor])
+  }, [selectedColor?.id])
 
   useEffect(() => {
     setQuantity(1)
@@ -150,6 +171,16 @@ const ProductPage = () => {
     return allVariantsZero && allSizesZero
   }, [product])
 
+  // Grade mista: tem linhas de estoque com cor E linhas sem cor (ex.: Calça jeans
+  // 40/44 sem cor + 44 "Jeans"). Nela a cor é OPCIONAL.
+  const isMixedGrade = useMemo(() => {
+    if (!product) return false
+    const stockVariants = stockVariantsOf(product)
+    if (stockVariants.length === 0) return false
+    const withColor = stockVariants.filter((v) => lineColorOf(v) !== '')
+    return withColor.length > 0 && withColor.length < stockVariants.length
+  }, [product])
+
   // Função auxiliar para verificar disponibilidade de uma cor
   const checkIsColorOutOfStock = useMemo(() => {
     return (color: ProductColor): boolean => {
@@ -165,7 +196,7 @@ const ProductPage = () => {
 
       if (hasVariants) {
         const variantsForThisColor = stockVariants.filter(
-          (v) => normColorName(v.color_name) === normColorName(color.name),
+          (v) => lineColorOf(v) === normColorName(color.name),
         )
 
         // Se há variantes cadastradas especificamente para esta cor:
@@ -177,7 +208,7 @@ const ProductPage = () => {
           // Se o produto como um todo possui estoque geral positivo E as variantes das outras cores
           // não cobrem totalmente ou a grade está descompassada, permitir fallback para a cor se totalQty > 0
           const otherVariantsStock = stockVariants
-            .filter((v) => normColorName(v.color_name) !== normColorName(color.name))
+            .filter((v) => lineColorOf(v) !== normColorName(color.name))
             .reduce((sum, v) => sum + Math.max(0, v.quantity || 0), 0)
 
           if (totalQty > otherVariantsStock) {
@@ -209,9 +240,7 @@ const ProductPage = () => {
     const stockVariants = stockVariantsOf(product)
     if (stockVariants.length > 0) {
       const variantsForColor = selectedColor
-        ? stockVariants.filter(
-            (v) => normColorName(v.color_name) === normColorName(selectedColor.name),
-          )
+        ? stockVariants.filter((v) => lineColorOf(v) === normColorName(selectedColor.name))
         : stockVariants
 
       const sizeMap = new Map<string, number>()
@@ -313,21 +342,19 @@ const ProductPage = () => {
       return totalQty
     }
 
-    if (selectedColor && selectedSize && stockVariantsOf(product).length > 0) {
-      const variant = stockVariantsOf(product).find(
+    if (selectedSize && stockVariantsOf(product).length > 0) {
+      // Variantes do tamanho escolhido: se há cor selecionada, casa a cor
+      // (inclui cor gravada no campo size); sem cor, considera linhas com e sem cor.
+      const matching = stockVariantsOf(product).filter(
         (v) =>
-          normColorName(v.color_name) === normColorName(selectedColor.name) &&
-          v.size_name === selectedSize,
+          v.size_name === selectedSize &&
+          (!selectedColor || lineColorOf(v) === normColorName(selectedColor.name)),
       )
-      if (variant) {
-        // Se a variante tem quantidade > 0, respeitar
-        if ((variant.quantity || 0) > 0) {
-          return variant.quantity
-        }
-        // Se a variante está zerada, mas o totalQty > 0 e a cor ou o tamanho estão usando fallback:
-        if (totalQty > 0) {
-          return totalQty
-        }
+      if (matching.length > 0) {
+        const sum = matching.reduce((acc, v) => acc + (v.quantity || 0), 0)
+        if (sum > 0) return sum
+        // Variantes zeradas, mas o produto tem saldo geral: fallback
+        if (totalQty > 0) return totalQty
         return 0
       }
       // Se não achou a variante (ex: cor sem combinação cadastrada no banco)
@@ -400,7 +427,8 @@ const ProductPage = () => {
   const canAddToCart =
     !isAdding &&
     !isTotalOutOfStock &&
-    (!product.product_colors?.length || !!selectedColor) &&
+    // Cor obrigatória apenas em grade toda colorida; em grade mista é opcional
+    (!product.product_colors?.length || !!selectedColor || isMixedGrade) &&
     (availableSizes.length === 0 || !!selectedSize) &&
     !isVariantOutOfStock
 
@@ -418,7 +446,8 @@ const ProductPage = () => {
           image: selectedColor
             ? getImageUrl(selectedColor.image_url)
             : getImageUrl(sortedImages[0]?.url),
-          color: selectedColor?.name || 'Padrão',
+          // Cor vazia (grade mista sem cor escolhida): string vazia, nunca "null"/"Padrão"
+          color: selectedColor?.name || '',
           size: chosenSize,
           maxQuantity: effectiveStock,
         },
@@ -503,7 +532,9 @@ const ProductPage = () => {
           {product.product_colors && product.product_colors.length > 0 && (
             <div className="mb-6">
               <div className="flex justify-between text-sm mb-3">
-                <span className="font-medium">Cor: {selectedColor?.name || 'Selecione'}</span>
+                <span className="font-medium">
+                  Cor: {selectedColor?.name || (isMixedGrade ? 'Opcional' : 'Selecione')}
+                </span>
               </div>
               <div className="flex gap-3">
                 {product.product_colors.map((color) => {

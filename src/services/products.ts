@@ -170,7 +170,14 @@ export const mapProduct = (rec: any): Product => {
           is_cover: i === 0,
         }))
 
-  const variants: ProductVariant[] = (rec.expand?.product_variants || []).map((v: any) => {
+  // A relação product_variants aponta da variante para o produto (variant.product),
+  // então o PocketBase só expande a BACK-RELATION "product_variants_via_product".
+  // "expand=product_variants" no produto volta vazio (bug da v0.0.293).
+  const variants: ProductVariant[] = (
+    rec.expand?.product_variants_via_product ||
+    rec.expand?.product_variants ||
+    []
+  ).map((v: any) => {
     let size = (v.size || '').trim()
     let color = (v.color || '').trim()
     // Migração gravou o estoque por cor no campo size (color vazio, size = cor).
@@ -223,7 +230,7 @@ export const mapProduct = (rec: any): Product => {
   }
 }
 
-const EXPAND = 'product_variants'
+const EXPAND = 'product_variants_via_product'
 
 const mapAll = (recs: any[]): Product[] => recs.map(mapProduct)
 
