@@ -76,6 +76,62 @@ const fileUrl = (rec: any, filename: string, thumb?: string) => {
   return thumb ? `${base}?thumb=${thumb}` : base
 }
 
+// Paleta de apoio: no Skip Cloud as cores são texto livre em product_variants.color
+// (sem hex). Mapeamos os nomes usados pela loja para um tom aproximado.
+const COLOR_HEX: Record<string, string> = {
+  preto: '#1c1c1c',
+  preta: '#1c1c1c',
+  branco: '#f5f2ec',
+  branca: '#f5f2ec',
+  'off white': '#f1ede4',
+  marrom: '#6b4a2f',
+  'marrom café': '#4b3221',
+  caramelo: '#b06f2d',
+  marsala: '#8e4a4f',
+  verde: '#3f6b4a',
+  'verde oliva': '#6b6b3a',
+  'verde militar': '#556049',
+  jeans: '#46658c',
+  bege: '#d9c7a9',
+  nude: '#e3c9b3',
+  rosa: '#e0a3b0',
+  vermelho: '#a83232',
+  vinho: '#6e2434',
+  azul: '#33456b',
+  'azul marinho': '#22304d',
+  cinza: '#8a8a8a',
+  amarelo: '#d9b23a',
+  laranja: '#c4762f',
+  roxo: '#5c3a6e',
+  lilás: '#a58ad1',
+  dourado: '#c8a24b',
+  prata: '#b8b8b8',
+}
+
+const normColorName = (name: string) => (name || '').trim().toLowerCase()
+
+const colorHexFor = (name: string) => COLOR_HEX[normColorName(name)] || '#cbbfae'
+
+export { normColorName }
+
+// Deriva as cores do produto a partir das variantes (campo "color" do PocketBase).
+// Cores sem registro na grade continuam sendo listadas — o bloqueio por estoque é
+// decidido na tela, pela regra do Estoque Total.
+const deriveColors = (variants: ProductVariant[], coverUrl?: string): ProductColor[] => {
+  const seen = new Map<string, ProductColor>()
+  for (const v of variants) {
+    const key = normColorName(v.color_name)
+    if (!key || seen.has(key)) continue
+    seen.set(key, {
+      id: `color-${key.replace(/\s+/g, '-')}`,
+      name: v.color_name.trim(),
+      hex_value: colorHexFor(v.color_name),
+      image_url: coverUrl || '',
+    })
+  }
+  return Array.from(seen.values())
+}
+
 // Normaliza um registro products (+ product_variants expandidas) no formato Product da UI.
 // image_urls (JSON, migrado do Supabase) é usado quando o produto ainda não tem fotos
 // nativas no storage do Skip Cloud.
@@ -133,7 +189,7 @@ export const mapProduct = (rec: any): Product => {
     height_cm: rec.height_cm || 0,
     width_cm: rec.width_cm || 0,
     length_cm: rec.length_cm || 0,
-    product_colors: [],
+    product_colors: deriveColors(variants, product_images[0]?.url),
     product_images,
     product_sizes: [],
     product_variants: variants,

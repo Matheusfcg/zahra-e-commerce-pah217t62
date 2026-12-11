@@ -87,9 +87,11 @@ export function ProductCard({
 
         {(() => {
           const totalQty = product.quantity || 0
-          const hasVariants = Boolean(
-            product.product_variants && product.product_variants.length > 0,
+          // Linhas só com cor (tamanho vazio) são cadastro de cor — não contam estoque
+          const stockVariants = (product.product_variants || []).filter(
+            (v) => (v.size_name || '').trim() !== '',
           )
+          const hasVariants = stockVariants.length > 0
           const hasSizes = Boolean(product.product_sizes && product.product_sizes.length > 0)
           const hasColors = Boolean(product.product_colors && product.product_colors.length > 0)
 
@@ -100,8 +102,7 @@ export function ProductCard({
 
           // Se totalQty <= 0:
           // Verificar se alguma variante ou tamanho ainda tem estoque positivo
-          const anyVariantPositive =
-            hasVariants && product.product_variants!.some((v) => (v.quantity || 0) > 0)
+          const anyVariantPositive = hasVariants && stockVariants.some((v) => (v.quantity || 0) > 0)
           const anySizePositive =
             hasSizes && product.product_sizes!.some((s) => (s.quantity || 0) > 0)
 
@@ -111,7 +112,7 @@ export function ProductCard({
 
           let isTotalOutOfStock = totalQty <= 0
           if (hasVariants) {
-            const allVariantsZero = product.product_variants!.every((v) => (v.quantity || 0) <= 0)
+            const allVariantsZero = stockVariants.every((v) => (v.quantity || 0) <= 0)
             isTotalOutOfStock = allVariantsZero && totalQty <= 0
           } else if (hasSizes) {
             const allSizesZero = product.product_sizes!.every((s) => (s.quantity || 0) <= 0)

@@ -16,7 +16,13 @@ import {
 } from '@/components/ui/carousel'
 import { useCart } from '@/contexts/CartContext'
 import { cn } from '@/lib/utils'
-import { getProductBySlug, type Product, type ProductColor } from '@/services/products'
+import {
+  getProductBySlug,
+  normColorName,
+  type Product,
+  type ProductColor,
+  type ProductVariant,
+} from '@/services/products'
 import { Loader2, Plus, Minus } from 'lucide-react'
 import { ProgressiveImage } from '@/components/ui/ProgressiveImage'
 import { optimizeImage, getOptimizedSrcSet } from '@/lib/image'
@@ -29,6 +35,12 @@ function getImageUrl(url?: string) {
   }
   return optimizeImage(url, { width: 800, quality: 80, format: 'webp' })
 }
+// No Skip Cloud a cor é texto livre em product_variants.color. Linhas só com cor
+// (tamanho vazio) são o CADASTRO de cores do produto — não carregam estoque.
+// Todo o cálculo de estoque usa apenas as linhas que têm tamanho preenchido.
+const stockVariantsOf = (p: Product | null): ProductVariant[] =>
+  ((p?.product_variants || []) as ProductVariant[]).filter((v) => (v.size_name || '').trim() !== '')
+
 const ProductPage = () => {
   const { id } = useParams()
   const [product, setProduct] = useState<Product | null>(null)
@@ -47,8 +59,8 @@ const ProductPage = () => {
           setProduct(data)
           if (data.product_colors?.length > 0) {
             const totalQty = data.quantity || 0
-            const hasVariants = Boolean(data.product_variants && data.product_variants.length > 0)
-            const variantsTotalStock = (data.product_variants || []).reduce(
+            const hasVariants = stockVariantsOf(data).length > 0
+            const variantsTotalStock = stockVariantsOf(data).reduce(
               (sum, v) => sum + (v.quantity || 0),
               0,
             )
@@ -62,8 +74,9 @@ const ProductPage = () => {
             } else if (hasVariants) {
               // Tenta achar cor com variantes com estoque > 0
               availableColor = data.product_colors.find((c) =>
-                data.product_variants!.some(
-                  (v) => v.color_name === c.name && (v.quantity || 0) > 0,
+                stockVariantsOf(data).some(
+                  (v) =>
+                    normColorName(v.color_name) === normColorName(c.name) && (v.quantity || 0) > 0,
                 ),
               )
               // Se nenhuma cor tiver estoque nas variantes mas totalQty > 0
@@ -105,11 +118,12 @@ const ProductPage = () => {
     if (totalQty > 0) return false
 
     // Se totalQty <= 0, verificar se há variantes ou tamanhos com saldo positivo
-    const hasVariants = Boolean(product.product_variants && product.product_variants.length > 0)
+    // (linhas só com cor são cadastro de cor, não entram no estoque)
+    const stockVariants = stockVariantsOf(product)
+    const hasVariants = stockVariants.length > 0
     const hasSizes = Boolean(product.product_sizes && product.product_sizes.length > 0)
 
-    const anyVariantPositive =
-      hasVariants && product.product_variants!.some((v) => (v.quantity || 0) > 0)
+    const anyVariantPositive = hasVariants && stockVariants.some((v) => (v.quantity || 0) > 0)
     const anySizePositive = hasSizes && product.product_sizes!.some((s) => (s.quantity || 0) > 0)
 
     if (anyVariantPositive || anySizePositive) {
@@ -125,11 +139,11 @@ const ProductPage = () => {
     const totalQty = product.quantity || 0
     if (totalQty <= 0) return false
 
-    const hasVariants = Boolean(product.product_variants && product.product_variants.length > 0)
+    const stockVariants = stockVariantsOf(product)
+    const hasVariants = stockVariants.length > 0
     const hasSizes = Boolean(product.product_sizes && product.product_sizes.length > 0)
 
-    const allVariantsZero =
-      !hasVariants || product.product_variants!.every((v) => (v.quantity || 0) <= 0)
+    const allVariantsZero = !hasVariants || stockVariants.every((v) => (v.quantity || 0) <= 0)
     const allSizesZero = !hasSizes || product.product_sizes!.every((s) => (s.quantity || 0) <= 0)
 
     // Se todas as variantes e tamanhos estão zerados (ou não existem), mas totalQty > 0 -> fallback global
@@ -146,11 +160,12 @@ const ProductPage = () => {
       // Se está em fallback global com estoque positivo, TODAS as cores estão disponíveis
       if (isGlobalFallbackStock) return false
 
-      const hasVariants = Boolean(product.product_variants && product.product_variants.length > 0)
+      const stockVariants = stockVariantsOf(product)
+      const hasVariants = stockVariants.length > 0
 
       if (hasVariants) {
-        const variantsForThisColor = product.product_variants!.filter(
-          (v) => v.color_name === color.name,
+        const variantsForThisColor = stockVariants.filter(
+          (v) => normColorName(v.color_name) === normColorName(color.name),
         )
 
         // Se há variantes cadastradas especificamente para esta cor:
@@ -161,8 +176,8 @@ const ProductPage = () => {
           // Se as variantes desta cor estão zeradas:
           // Se o produto como um todo possui estoque geral positivo E as variantes das outras cores
           // não cobrem totalmente ou a grade está descompassada, permitir fallback para a cor se totalQty > 0
-          const otherVariantsStock = product
-            .product_variants!.filter((v) => v.color_name !== color.name)
+          const otherVariantsStock = stockVariants
+            .filter((v) => normColorName(v.color_name) !== normColorName(color.name))
             .reduce((sum, v) => sum + Math.max(0, v.quantity || 0), 0)
 
           if (totalQty > otherVariantsStock) {
@@ -191,10 +206,13 @@ const ProductPage = () => {
     const totalQty = product.quantity || 0
 
     // Se temos product_variants
-    if (product.product_variants?.length) {
+    const stockVariants = stockVariantsOf(product)
+    if (stockVariants.length > 0) {
       const variantsForColor = selectedColor
-        ? product.product_variants.filter((v) => v.color_name === selectedColor.name)
-        : product.product_variants
+        ? stockVariants.filter(
+            (v) => normColorName(v.color_name) === normColorName(selectedColor.name),
+          )
+        : stockVariants
 
       const sizeMap = new Map<string, number>()
 
@@ -219,7 +237,7 @@ const ProductPage = () => {
         // Se a cor selecionada NÃO tem variantes cadastradas para ela (ex: grade criada só para outra cor),
         // mas o produto tem variantes para outras cores ou product_sizes:
         // Herdar todos os tamanhos existentes no produto e atribuir totalQty
-        for (const v of product.product_variants) {
+        for (const v of stockVariants) {
           if (!sizeMap.has(v.size_name)) {
             sizeMap.set(v.size_name, totalQty > 0 ? totalQty : 0)
           }
@@ -295,9 +313,11 @@ const ProductPage = () => {
       return totalQty
     }
 
-    if (selectedColor && selectedSize && product.product_variants?.length) {
-      const variant = product.product_variants.find(
-        (v) => v.color_name === selectedColor.name && v.size_name === selectedSize,
+    if (selectedColor && selectedSize && stockVariantsOf(product).length > 0) {
+      const variant = stockVariantsOf(product).find(
+        (v) =>
+          normColorName(v.color_name) === normColorName(selectedColor.name) &&
+          v.size_name === selectedSize,
       )
       if (variant) {
         // Se a variante tem quantidade > 0, respeitar
