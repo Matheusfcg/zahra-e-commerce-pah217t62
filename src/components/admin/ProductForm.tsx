@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner'
 import { Loader2, ArrowLeft, ArrowRight, Trash2, Plus, Star } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { colorSwatchOf } from '@/lib/colorSwatch'
 
 interface ProductFormProps {
   product?: any
@@ -262,6 +263,30 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
 
   const activeVariants = variants.filter((v) => !v._deleted)
 
+  // Validação da grade antes de salvar: cor OU tamanho preenchido (a loja usa os
+  // dois formatos), estoque nunca negativo e nenhuma combinação cor+tamanho
+  // duplicada (comparação de cor case-insensitive, como na vitrine).
+  const validateVariants = (): string | null => {
+    const seen = new Set<string>()
+    for (const v of activeVariants) {
+      const size = v.size_name.trim()
+      const color = v.color_name.trim()
+      if (!size && !color) {
+        return 'Preencha a cor ou o tamanho da variante (um dos dois é obrigatório).'
+      }
+      const stock = parseInt(v.quantity || '0', 10)
+      if (!Number.isFinite(stock) || stock < 0) {
+        return 'O estoque da variante não pode ser negativo.'
+      }
+      const key = `${color.trim().toLowerCase()}|${size.trim().toLowerCase()}`
+      if (seen.has(key)) {
+        return `Variante duplicada: ${color || '(sem cor)'} + ${size || '(sem tamanho)'}.`
+      }
+      seen.add(key)
+    }
+    return null
+  }
+
   const addVariant = () => {
     setVariants([
       ...variants,
@@ -311,6 +336,11 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const variantError = validateVariants()
+    if (variantError) {
+      toast.error(variantError)
+      return
+    }
     setLoading(true)
 
     try {
@@ -625,56 +655,97 @@ export function ProductForm({ product, onSuccess, onCancel }: ProductFormProps) 
 
         {activeVariants.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4 border rounded-md border-dashed">
-            Adicione combinações de tamanho e cor para gerenciar o estoque específico.
+            Adicione combinações de tamanho e/ou cor para gerenciar o estoque específico.
           </p>
         ) : (
           <div className="space-y-3">
-            {activeVariants.map((variant) => (
-              <div
-                key={variant.id}
-                className="flex gap-3 items-center bg-muted/30 p-2 rounded-md border"
-              >
-                <div className="flex-1">
-                  <Label className="text-xs text-muted-foreground mb-1 block">Tamanho</Label>
-                  <Input
-                    placeholder="Ex: TAM único, P, M"
-                    value={variant.size_name}
-                    onChange={(e) => updateVariant(variant.id, 'size_name', e.target.value)}
-                    required
-                  />
+            {activeVariants.map((variant) => {
+              const color = variant.color_name.trim()
+              const size = variant.size_name.trim()
+              // Semântica da loja: linha só com cor (ou cor no tamanho) é cadastro
+              // de cor; linha com tamanho é estoque. Linha com os dois é estoque
+              // por cor+tamanho.
+              const isColorOnly = !size && !!color
+              const stock = parseInt(variant.quantity || '0', 10) || 0
+              return (
+                <div
+                  key={variant.id}
+                  className="flex gap-3 items-center bg-muted/30 p-2 rounded-md border"
+                >
+                  <div className="flex-1">
+                    <Label className="text-xs text-muted-foreground mb-1 block">
+                      Tamanho
+                      {!size && <span className="text-amber-600 font-normal"> (opcional)</span>}
+                    </Label>
+                    <Input
+                      placeholder="Ex: TAM único, P, M, 40"
+                      value={variant.size_name}
+                      onChange={(e) => updateVariant(variant.id, 'size_name', e.target.value)}
+                    />
+                  </div>
+                  <div className="flex-1">
+                    <Label className="text-xs text-muted-foreground mb-1 block">
+                      Cor
+                      {!color && <span className="text-amber-600 font-normal"> (opcional)</span>}
+                    </Label>
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="h-6 w-6 rounded-full border border-input shrink-0"
+                        style={{ backgroundColor: colorSwatchOf(color) }}
+                        title={color || 'Sem cor'}
+                      />
+                      <Input
+                        placeholder="Ex: Preto, Vinho"
+                        value={variant.color_name}
+                        onChange={(e) => updateVariant(variant.id, 'color_name', e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="w-24">
+                    <Label className="text-xs text-muted-foreground mb-1 block">Estoque</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder="Qtd"
+                      value={variant.quantity}
+                      onChange={(e) => updateVariant(variant.id, 'quantity', e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="pt-5 flex items-center gap-1">
+                    <span
+                      className={cn(
+                        'text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded border whitespace-nowrap',
+                        isColorOnly
+                          ? 'text-amber-700 border-amber-300 bg-amber-50'
+                          : 'text-muted-foreground border-input bg-background',
+                      )}
+                      title={
+                        isColorOnly
+                          ? 'Linha só de cor: cadastra a cor na vitrine, não soma estoque'
+                          : 'Linha de estoque: aparece como tamanho/cor comprável na vitrine'
+                      }
+                    >
+                      {isColorOnly ? 'Cor (cadastro)' : stock > 0 ? 'Estoque' : 'Zerada'}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Remover variante ${color || 'sem cor'} ${size || 'sem tamanho'}`}
+                      onClick={() => removeVariant(variant.id)}
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex-1">
-                  <Label className="text-xs text-muted-foreground mb-1 block">Cor</Label>
-                  <Input
-                    placeholder="Ex: Preto, Vinho"
-                    value={variant.color_name}
-                    onChange={(e) => updateVariant(variant.id, 'color_name', e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="w-24">
-                  <Label className="text-xs text-muted-foreground mb-1 block">Quantidade</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    placeholder="Qtd"
-                    value={variant.quantity}
-                    onChange={(e) => updateVariant(variant.id, 'quantity', e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="pt-5">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => removeVariant(variant.id)}
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
+            <p className="text-xs text-muted-foreground">
+              Preencha tamanho E cor para estoque por combinação (ex.: 44 + Jeans). Só a cor (sem
+              tamanho) cadastra a cor na vitrine. O seletor de cores do site usa estas linhas.
+            </p>
           </div>
         )}
       </div>

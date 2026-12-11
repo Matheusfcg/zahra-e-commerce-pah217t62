@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/hooks/use-toast'
-import { Loader2, MapPin, User, Calendar } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Loader2, MapPin, User, Calendar, ShieldCheck } from 'lucide-react'
 
 export default function Profile() {
   const { user } = useAuth()
@@ -312,6 +313,21 @@ export default function Profile() {
           <Button className="w-full rounded-none h-12" onClick={handleSave} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Salvar Perfil'}
           </Button>
+
+          {user?.role === 'admin' && (
+            <div className="border p-6 space-y-3">
+              <h2 className="text-lg font-medium flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-emerald-700" />
+                Acesso de Administrador
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Sua conta tem acesso ao painel de gestão da loja.
+              </p>
+              <Button asChild variant="outline" className="rounded-none">
+                <Link to="/admin/upload">Abrir Painel Admin</Link>
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </div>
