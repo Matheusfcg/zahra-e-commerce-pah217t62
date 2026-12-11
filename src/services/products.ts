@@ -114,18 +114,34 @@ const colorHexFor = (name: string) => COLOR_HEX[normColorName(name)] || '#cbbfae
 
 export { normColorName }
 
+// Tamanhos reconhecíveis da grade: PP/P/M/G/GG e numeração. Qualquer outro valor
+// preenchido no campo size é tratado como NOME DE COR (a migração gravou o
+// estoque de cada cor no campo size: color vazio + size "Marrom café" + stock 2).
+const SIZE_TOKEN_RE =
+  /^(pp|p|m|g|gg|ggg|xpp|xgg|único|unico|u|tamanho\s*único|tamanho\s*unico|one\s*size)$/i
+
+export const colorLikeSize = (size: string): string => {
+  const s = (size || '').trim()
+  if (!s) return ''
+  if (SIZE_TOKEN_RE.test(s)) return ''
+  if (/^\d{1,3}(\.\d)?$/.test(s)) return '' // numeração (36, 40, 42...)
+  return s
+}
+
 // Deriva as cores do produto a partir das variantes (campo "color" do PocketBase).
+// Também aceita cores gravadas no campo size (color vazio + size = nome de cor).
 // Cores sem registro na grade continuam sendo listadas — o bloqueio por estoque é
 // decidido na tela, pela regra do Estoque Total.
 const deriveColors = (variants: ProductVariant[], coverUrl?: string): ProductColor[] => {
   const seen = new Map<string, ProductColor>()
   for (const v of variants) {
-    const key = normColorName(v.color_name)
+    const rawName = v.color_name.trim() || colorLikeSize(v.size_name)
+    const key = normColorName(rawName)
     if (!key || seen.has(key)) continue
     seen.set(key, {
       id: `color-${key.replace(/\s+/g, '-')}`,
-      name: v.color_name.trim(),
-      hex_value: colorHexFor(v.color_name),
+      name: rawName,
+      hex_value: colorHexFor(rawName),
       image_url: coverUrl || '',
     })
   }
@@ -154,12 +170,22 @@ export const mapProduct = (rec: any): Product => {
           is_cover: i === 0,
         }))
 
-  const variants: ProductVariant[] = (rec.expand?.product_variants || []).map((v: any) => ({
-    id: v.id,
-    size_name: v.size || '',
-    color_name: v.color || '',
-    quantity: v.stock ?? 0,
-  }))
+  const variants: ProductVariant[] = (rec.expand?.product_variants || []).map((v: any) => {
+    let size = (v.size || '').trim()
+    let color = (v.color || '').trim()
+    // Migração gravou o estoque por cor no campo size (color vazio, size = cor).
+    // Normaliza: vira cor + "Tamanho Único" para a grade funcionar na vitrine.
+    if (!color && colorLikeSize(size)) {
+      color = size
+      size = 'Tamanho Único'
+    }
+    return {
+      id: v.id,
+      size_name: size,
+      color_name: color,
+      quantity: v.stock ?? 0,
+    }
+  })
 
   // Regra de estoque: grade zerada + Estoque Total positivo => produto DISPONÍVEL.
   const totalVariantStock = variants.reduce((acc, v) => acc + (v.quantity || 0), 0)

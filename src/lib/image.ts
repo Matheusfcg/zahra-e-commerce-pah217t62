@@ -2,9 +2,12 @@
  * Image optimization helper utility for Meyves E-commerce
  *
  * Estratégia de carregamento:
- * - Supabase Storage: SEMPRE URLs públicas diretas (/storage/v1/object/public/),
- *   sem transformações /render/image (retornam 403 quando o Image Resizing não
- *   está habilitado no projeto) e sem query params que quebram o cache do CDN.
+ * - Storage do PocketBase (Skip Cloud): as fotos ficam no campo `photos` dos
+ *   produtos e são servidas via /api/files/{collection}/{id}/{arquivo}. Pedimos
+ *   a versão redimensionada com o parâmetro ?thumb={w}x{h}0 (ex. 600x900):
+ *   o servidor gera e cacheia o thumb uma vez e a original pesada nunca chega
+ *   ao visitante na vitrine. A original só é usada onde o detalhe importa
+ *   (zoom na página do produto).
  * - Curling CDN: mantém resize dinâmico via /p/{w}/{h}.
  * - Lazy loading real fica no componente ProgressiveImage (loading="lazy" +
  *   decoding="async" + fade-in), com priority/eager apenas no hero.
@@ -64,6 +67,22 @@ export function optimizeImage(
     }
   }
 
+  // Handle PocketBase file URLs (/api/files/...): pede a versão redimensionada
+  // do storage (?thumb=LARGURAxALTURA0). height=0 preserva a proporção.
+  if (url.includes('/api/files/')) {
+    try {
+      const parsed = new URL(url, window.location.origin)
+      if (width || height) {
+        const w = width || Math.round((height || 800) * 0.8)
+        const h = height ? height : 0
+        parsed.searchParams.set('thumb', `${w}x${h}`)
+      }
+      return parsed.toString()
+    } catch {
+      return url
+    }
+  }
+
   // Handle Curling CDN URLs (e.g., https://img.usecurling.com/p/800/1000?q=...)
   if (url.includes('img.usecurling.com/p/')) {
     try {
@@ -88,11 +107,11 @@ export function optimizeImage(
  * Generates an HTML srcset string for responsive images across device pixel ratios and viewports.
  * Returns empty string if the URL is not optimizable (e.g. data URI or unrecognized external URL).
  *
- * Para URLs do Supabase Storage o srcset é propositalmente vazio: a mesma URL
- * pública direta é servida em todos os tamanhos (o resize client-side é feito
- * pelo navegador e o CDN do Supabase já entrega a versão em cache). Criar N
- * variantes de URL com query strings apenas multiplicaria downloads e atrasaria
- * a exibição das fotos.
+ * - PocketBase files (/api/files/): um thumb por largura do srcset — o servidor
+ *   do storage gera cada variante uma vez e a serve cacheada.
+ * - Curling CDN: resize dinâmico /p/{w}/{h}.
+ * - Storage Supabase legado (fallback image_urls): sem srcset — uma única URL
+ *   limpa para todo mundo.
  */
 export function getOptimizedSrcSet(
   url: string | null | undefined,
@@ -102,6 +121,11 @@ export function getOptimizedSrcSet(
   if (!url) return ''
   // Curling CDN supports dynamic /p/{w}/{h} dimensions
   if (url.includes('img.usecurling.com/p/')) {
+    return widths.map((w) => `${optimizeImage(url, { ...options, width: w })} ${w}w`).join(', ')
+  }
+
+  // PocketBase file URL: um thumb por largura (height=0 preserva proporção)
+  if (url.includes('/api/files/')) {
     return widths.map((w) => `${optimizeImage(url, { ...options, width: w })} ${w}w`).join(', ')
   }
 

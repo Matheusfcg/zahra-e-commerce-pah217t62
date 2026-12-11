@@ -113,9 +113,17 @@ export const ProgressiveImage = forwardRef<HTMLImageElement, ProgressiveImagePro
             onLoad?.(e)
           }}
           onError={(e) => {
-            // Graceful fallback:
-            // 1. If a transformed Supabase URL fails (e.g. 403 FeatureNotEnabled on render endpoint),
-            // automatically fall back to un-transformed object/public URL
+            // Fallback 1: um thumb do PocketBase que falhar (ex. arquivo sem versão
+            // redimensionada) recarrega a original sem ?thumb — a foto nunca fica
+            // quebrada por causa do redimensionamento.
+            if (currentSrc && currentSrc.includes('/api/files/') && currentSrc.includes('thumb=')) {
+              const originalUrl = currentSrc.split('?')[0]
+              setCurrentSrc(originalUrl)
+              setCurrentSrcSet(undefined)
+              return
+            }
+
+            // Fallback 2: render/image legado do Supabase → object/public
             if (currentSrc && currentSrc.includes('/storage/v1/render/image/public/')) {
               const fallbackUrl = currentSrc
                 .split('?')[0]
@@ -127,7 +135,7 @@ export const ProgressiveImage = forwardRef<HTMLImageElement, ProgressiveImagePro
               }
             }
 
-            // 2. If an asset URL failed (e.g. local 404 / 403 or bad remote URL), fallback to Curling CDN
+            // Fallback 3: URL inexistente/quebrada → placeholder no CDN
             const defaultFallback =
               'https://img.usecurling.com/p/800/1000?q=high%20fashion%20clothing&color=white'
             if (currentSrc !== defaultFallback) {

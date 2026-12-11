@@ -5,7 +5,7 @@ import './main.css'
 
 // Versão da limpeza de caches: bump a cada build que muda assets/imagem para
 // forçar o descarte de caches antigos mesmo nos navegadores dos visitantes.
-const SW_CLEANUP_VERSION = 'v12-2026-12-03'
+const SW_CLEANUP_VERSION = 'v13-2026-12-11'
 
 // Cleanup legacy Service Workers and stale CacheStorage from older builds.
 // Roda em TODA inicialização: garante que nenhum service worker antigo
@@ -56,6 +56,17 @@ if (typeof window !== 'undefined') {
             }
           })
         })
+      }
+      // "Prompt de limpeza de cache": na 1ª visita de cada sessão após um bump de
+      // versão, recarrega a página uma vez para garantir que o HTML/JS servido não
+      // vem de um cache antigo (SW legado já desregistrado acima). O parâmetro
+      // evita loop — só há um reload por versão.
+      const RELOAD_KEY = 'cache_reload_done_v13'
+      if (!sessionStorage.getItem(RELOAD_KEY)) {
+        sessionStorage.setItem(RELOAD_KEY, '1')
+        const url = new URL(window.location.href)
+        url.searchParams.set('v', '13')
+        window.location.replace(url.toString())
       }
     }
   } catch {
